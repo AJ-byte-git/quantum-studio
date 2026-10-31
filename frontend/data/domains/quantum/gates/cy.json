@@ -1,0 +1,37 @@
+{
+  "id": "cy",
+  "name": "CY (Controlled-Y)",
+  "symbol": "CY",
+  "arity": 2,
+  "description": "The CY gate acts on two qubits: a control and a target. It applies a Pauli-Y gate to the target qubit if and only if the control qubit is |1\u27e9.",
+  "matrix": "[[1,0,0,0], [0,1,0,0], [0,0,0,-i], [0,0,i,0]]",
+  "effects": {
+    "summary": "Conditionally applies Pauli-Y to the target qubit.",
+    "logic": "Maps |1, 0\u27e9 \u2192 i|1, 1\u27e9 and |1, 1\u27e9 \u2192 -i|1, 0\u27e9. Leaves |0, x\u27e9 unchanged."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (CY\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "CY\u00b2 = I"
+  ],
+  "common_uses": [
+    "Quantum algorithmic subroutines",
+    "Specialized entanglement protocols"
+  ],
+  "examples": [
+    { "input": "|00\u27e9", "output": "|00\u27e9" },
+    { "input": "|10\u27e9", "output": "i|11\u27e9" },
+    { "input": "|11\u27e9", "output": "-i|10\u27e9" }
+  ],
+  "warnings": [
+    "Like the Pauli-Y gate, it introduces complex phases which require careful global and relative phase tracking."
+  ],
+  "references": [
+    { "title": "Qiskit: CYGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.CYGate" }
+  ],
+  "content": "### Detailed Overview\nThe Controlled-Y (CY) gate is an entangling two-qubit gate. Just as the CNOT conditionally applies an X gate, the CY conditionally applies a Y gate. Because the Y gate introduces imaginary phases, the CY gate can be used to generate complex entangled states.\n\n### Mathematical Formulation\nIn Dirac notation, with the first qubit as control and second as target:\n$$ CY = |0\\rangle\\langle 0| \\otimes I + |1\\rangle\\langle 1| \\otimes Y $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(2)\n\n# Put control in state |1>\nqc.x(0)\n\n# Apply CY with control=0, target=1\nqc.cy(0, 1)\n\nprint(qc.draw())\n```"
+}

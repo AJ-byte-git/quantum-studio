@@ -1,0 +1,39 @@
+{
+  "id": "ccx",
+  "name": "Toffoli (CCX) Gate",
+  "symbol": "CCX",
+  "arity": 3,
+  "description": "The Toffoli gate, or Controlled-Controlled-NOT (CCX), acts on three qubits. It flips the target qubit if and only if BOTH control qubits are in the state |1\u27e9.",
+  "matrix": "[[1,0,0,0,0,0,0,0], [0,1,0,0,0,0,0,0], [0,0,1,0,0,0,0,0], [0,0,0,1,0,0,0,0], [0,0,0,0,1,0,0,0], [0,0,0,0,0,1,0,0], [0,0,0,0,0,0,0,1], [0,0,0,0,0,0,1,0]]",
+  "effects": {
+    "summary": "Conditionally applies Pauli-X if both controls are |1\u27e9.",
+    "logic": "Maps |c1, c2, t\u27e9 \u2192 |c1, c2, t \u2295 (c1 \u2227 c2)\u27e9.",
+    "bloch": "Performs classical AND logic reversibly."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (CCX\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "CCX = Universal for reversible classical computing"
+  ],
+  "common_uses": [
+    "Reversible AND gate (classical logic extraction)",
+    "Grover's Search Algorithm (constructing multi-controlled Oracles)",
+    "Shor's Algorithm (modular arithmetic)"
+  ],
+  "examples": [
+    { "input": "|1, 1, 0\u27e9", "output": "|1, 1, 1\u27e9" },
+    { "input": "|1, 0, 0\u27e9", "output": "|1, 0, 0\u27e9" },
+    { "input": "|0, 1, 1\u27e9", "output": "|0, 1, 1\u27e9" }
+  ],
+  "warnings": [
+    "The Toffoli gate is not in the Clifford group. Synthesizing a Toffoli gate using the standard gate set requires 6 CNOTs and 7 T/T-dagger gates."
+  ],
+  "references": [
+    { "title": "Qiskit: CCXGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.CCXGate" }
+  ],
+  "content": "### Detailed Overview\nThe Controlled-Controlled-X (CCX) gate, widely known as the **Toffoli gate**, is one of the most critical gates in quantum computing. It has two control qubits and one target qubit. The target qubit undergoes a bit-flip (Pauli-X) only when both control qubits are exactly $|1\\rangle$.\n\nBecause of this property, the Toffoli gate functions as a reversible AND gate (or NAND gate). In classical computing, the NAND gate is universal, meaning any possible classical computer can be built using only NAND gates. Thus, the Toffoli gate guarantees that a quantum computer can simulate any classical computation efficiently and reversibly.\n\n### Synthesis Complexity\nWhile a Toffoli is written as a single block in a circuit diagram, quantum hardware cannot perform 3-qubit interactions natively. A Toffoli must be decomposed into 1- and 2-qubit gates. The standard optimal decomposition requires **6 CNOT gates** and a combination of **T and T-dagger gates**. This makes the Toffoli gate relatively expensive to execute on real noisy devices.\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(3)\n\n# Put both controls in state |1>\nqc.x(0)\nqc.x(1)\n\n# Target is initially |0>. Apply Toffoli (CCX).\n# Target flips to |1> because both controls are |1>.\nqc.ccx(0, 1, 2)\n\nprint(qc.draw())\n```"
+}

@@ -1,0 +1,138 @@
+{
+    // ─────────────────────────────────────────────────────────────────────────
+    // QUANTUM STUDIO – VS Code launch configurations
+    //
+    // ┌─ Quick Start ──────────────────────────────────────────────────────────
+    // │  Press F5  →  "Run Extension"   (recompiles TS then opens a new window)
+    // │  Ctrl+F5   →  "Watch + Run"     (watch mode — rebuilds on every save)
+    // └────────────────────────────────────────────────────────────────────────
+    //
+    // Prerequisites (run "setup: install all dependencies" task first):
+    //   • npm install               — TypeScript compiler + extension deps
+    //   • pip install -r python/requirements.txt  — Qiskit (circuit drawer)
+    //   • Docker  (backend only)    — Postgres · Keycloak · Redis
+    // ─────────────────────────────────────────────────────────────────────────
+    "version": "0.2.0",
+    "configurations": [
+
+        // ── 1. Run Extension (most common — F5) ──────────────────────────────
+        {
+            "name": "Run Extension",
+            "type": "extensionHost",
+            "request": "launch",
+
+            // The extension root is the workspace folder itself.
+            "args": [
+                "--extensionDevelopmentPath=${workspaceFolder}"
+            ],
+
+            // Compile TS before every launch so the output is always fresh.
+            "preLaunchTask": "compile: tsc",
+
+            // Source-maps make the debugger stop on the original .ts lines.
+            "outFiles": [
+                "${workspaceFolder}/out/**/*.js"
+            ],
+            "sourceMaps": true,
+            "smartStep": true,
+
+            // Environment variables available inside the extension host process.
+            "env": {
+                "NODE_ENV": "development",
+                // Python binary used by CircuitExtractorService.
+                // Override with an absolute path if you use a virtualenv, e.g.:
+                //   "/home/user/projects/quantum-studio/.venv/bin/python3"
+                "CODE_LEARN_PYTHON_PATH": "python3"
+            },
+
+            "presentation": {
+                "hidden": false,
+                "group": "extension",
+                "order": 1
+            }
+        },
+
+        // ── 2. Watch + Run (continuous rebuild — best during active dev) ──────
+        //    Uses a compound so the TS watcher starts BEFORE the host window.
+        {
+            "name": "Watch + Run Extension",
+            "type": "extensionHost",
+            "request": "launch",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceFolder}"
+            ],
+
+            // The background watch task must already be running for this to work.
+            // The compound config below starts the watcher first.
+            "preLaunchTask": "compile: watch (background)",
+            "outFiles": [
+                "${workspaceFolder}/out/**/*.js"
+            ],
+            "sourceMaps": true,
+            "smartStep": true,
+            "env": {
+                "NODE_ENV": "development",
+                "CODE_LEARN_PYTHON_PATH": "python3"
+            },
+            "presentation": {
+                "hidden": false,
+                "group": "extension",
+                "order": 2
+            }
+        },
+
+        // ── 3. Run Extension Tests ────────────────────────────────────────────
+        {
+            "name": "Run Extension Tests",
+            "type": "extensionHost",
+            "request": "launch",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceFolder}",
+                "--extensionTestsPath=${workspaceFolder}/out/test/suite/index"
+            ],
+            "preLaunchTask": "compile: tsc",
+            "outFiles": [
+                "${workspaceFolder}/out/**/*.js"
+            ],
+            "sourceMaps": true,
+            "presentation": {
+                "hidden": false,
+                "group": "extension",
+                "order": 3
+            }
+        },
+
+        // ── 4. Attach to running Extension Host (post-launch debugging) ───────
+        {
+            "name": "Attach to Extension Host",
+            "type": "node",
+            "request": "attach",
+            "port": 6009,
+            "sourceMaps": true,
+            "outFiles": [
+                "${workspaceFolder}/out/**/*.js"
+            ],
+            "presentation": {
+                "hidden": false,
+                "group": "extension",
+                "order": 4
+            }
+        }
+    ],
+
+    // ── Compound: start watch daemon then open extension host ─────────────────
+    "compounds": [
+        {
+            "name": "Watch & Debug Extension",
+            "configurations": [
+                "Watch + Run Extension"
+            ],
+            "stopAll": true,
+            "presentation": {
+                "hidden": false,
+                "group": "extension",
+                "order": 5
+            }
+        }
+    ]
+}

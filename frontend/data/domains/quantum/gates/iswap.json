@@ -1,0 +1,42 @@
+{
+  "id": "iswap",
+  "name": "iSWAP Gate",
+  "symbol": "iSWAP",
+  "arity": 2,
+  "description": "The iSWAP gate swaps the states of two qubits while multiplying the exchanged components by an imaginary unit i. It is a native 2-qubit gate in many superconducting quantum processors.",
+  "matrix": "[[1,0,0,0], [0,0,i,0], [0,i,0,0], [0,0,0,1]]",
+  "effects": {
+    "summary": "Swaps |01\u27e9 and |10\u27e9 states while introducing a factor of i to each.",
+    "logic": "Maps |01\u27e9 \u2192 i|10\u27e9 and |10\u27e9 \u2192 i|01\u27e9. Leaves |00\u27e9 and |11\u27e9 unchanged.",
+    "bloch": "Applies a SWAP-like entangling operation with an additional imaginary phase between the swapped states."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "No",
+    "self_inverse": "No (iSWAP\u207b\u00b9 = iSWAP\u2020)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "iSWAP\u00b2 = -SWAP",
+    "iSWAP \u00b7 iSWAP\u2020 = I"
+  ],
+  "common_uses": [
+    "Native two-qubit gate in Google Sycamore, Rigetti, and other superconducting processors",
+    "Efficient compilation for certain hardware topologies",
+    "Fermionic simulation circuits",
+    "Building entangling circuits without CNOT"
+  ],
+  "examples": [
+    { "input": "|01\u27e9", "output": "i|10\u27e9" },
+    { "input": "|10\u27e9", "output": "i|01\u27e9" },
+    { "input": "|00\u27e9", "output": "|00\u27e9" }
+  ],
+  "warnings": [
+    "The iSWAP gate is NOT available as a native gate on IBM Quantum devices, which use CNOT (CX). It is native to Google, IQM, and Rigetti processors. Qiskit can transpile it into CNOT sequences for IBM hardware."
+  ],
+  "references": [
+    { "title": "Qiskit: iSwapGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.iSwapGate" },
+    { "title": "Google Quantum AI: Sycamore Gate Set", "url": "https://quantumai.google/hardware/datasheet/weber.pdf" }
+  ],
+  "content": "### Detailed Overview\nThe iSWAP gate is a two-qubit entangling gate that combines a SWAP operation with an additional imaginary phase of $i$ applied to the swapped components. It is the native two-qubit interaction gate for many quantum processors based on parametric coupling between superconducting qubits.\n\nCompared to the CNOT gate, the iSWAP can be more natural for certain hardware topologies and Hamiltonian simulations, particularly those involving fermionic systems where the $XX+YY$ coupling naturally arises.\n\n### Mathematical Formulation\n$$ iSWAP = \\begin{pmatrix} 1 & 0 & 0 & 0 \\\\ 0 & 0 & i & 0 \\\\ 0 & i & 0 & 0 \\\\ 0 & 0 & 0 & 1 \\end{pmatrix} $$\n\nThis can be written as the unitary evolution:\n$$ iSWAP = e^{i(\\pi/4)(XX + YY)} $$\nwhere $XX = X \\otimes X$ and $YY = Y \\otimes Y$.\n\n### Hardware Context\nOn Google's Sycamore chip, the native two-qubit gate is related to the iSWAP. On IBM hardware, the native gate is the CNOT (CX). A single CNOT can be synthesized from two iSWAP gates (plus single-qubit rotations) and vice versa.\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(2)\n\n# Initialize qubit 0 to |1>, qubit 1 to |0>\nqc.x(0)\n\n# Apply iSWAP: state |10> becomes i|01>\nqc.iswap(0, 1)\n\nprint(qc.draw())\n```"
+}

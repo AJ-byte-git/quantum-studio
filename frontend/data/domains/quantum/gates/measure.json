@@ -1,0 +1,42 @@
+{
+  "id": "measure",
+  "name": "Measurement",
+  "symbol": "M",
+  "arity": 1,
+  "description": "Measurement is the act of extracting classical information from a qubit. It irreversibly collapses the quantum state into one of the computational basis states (|0\u27e9 or |1\u27e9), yielding a classical bit (0 or 1).",
+  "effects": {
+    "summary": "Irreversibly collapses the qubit into a classical 0 or 1 outcome.",
+    "logic": "For a state |\u03c8\u27e9 = \u03b1|0\u27e9 + \u03b2|1\u27e9: measures 0 with probability |\u03b1|\u00b2 and 1 with probability |\u03b2|\u00b2. Post-measurement state collapses to the corresponding basis state.",
+    "bloch": "The Bloch vector collapses to either the north pole (|0\u27e9) or south pole (|1\u27e9). The exact direction depends on the random measurement outcome."
+  },
+  "properties": {
+    "unitary": "No \u2014 Measurement is NOT a unitary operation",
+    "reversible": "No \u2014 the pre-measurement state cannot be recovered",
+    "deterministic": "No \u2014 the outcome is fundamentally probabilistic",
+    "destroys_superposition": "Yes"
+  },
+  "common_uses": [
+    "Extracting the final result from a quantum circuit",
+    "Mid-circuit measurement (adaptive circuits)",
+    "Quantum error correction (syndrome measurement)",
+    "Quantum key distribution (BB84 protocol)"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "0 with certainty (probability 1)" },
+    { "input": "|1\u27e9", "output": "1 with certainty (probability 1)" },
+    { "input": "|+\u27e9 = (|0\u27e9+|1\u27e9)/\u221a2", "output": "0 or 1, each with probability 0.5" },
+    { "input": "|03/4\u27e9 = \u221a(3/4)|0\u27e9 + \u221a(1/4)|1\u27e9", "output": "0 with probability 75%, 1 with probability 25%" }
+  ],
+  "warnings": [
+    "Once measured, the qubit is no longer in superposition. It is pinned to a classical basis state.",
+    "Measurement in the middle of a circuit (mid-circuit measurement) resets quantum coherence on that qubit.",
+    "You cannot 'un-measure' a qubit. Measurement is inherently irreversible and destroys quantum information.",
+    "In Qiskit simulations without noise, repeated measurement of the same state gives a statistical distribution. On real hardware, each shot gives ONE classical bit."
+  ],
+  "references": [
+    { "title": "Qiskit: Measure", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.Measure" },
+    { "title": "Wikipedia: Measurement in Quantum Mechanics", "url": "https://en.wikipedia.org/wiki/Measurement_in_quantum_mechanics" },
+    { "title": "Born Rule", "url": "https://en.wikipedia.org/wiki/Born_rule" }
+  ],
+  "content": "### Detailed Overview\nMeasurement is the bridge between the quantum and classical worlds. When a qubit in state $|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle$ is measured in the computational (Z) basis:\n- The outcome **0** is observed with probability $|\\alpha|^2$\n- The outcome **1** is observed with probability $|\\beta|^2$\n- These probabilities sum to 1: $|\\alpha|^2 + |\\beta|^2 = 1$\n\nAfter measurement, the quantum state **collapses** (wavefunction collapse) into the corresponding basis state, and all the superposition information is permanently lost.\n\n### The Born Rule\nThe fundamental rule governing measurement is the **Born rule**, proposed by Max Born in 1926:\n$$ P(\\text{outcome} = k) = |\\langle k | \\psi \\rangle|^2 $$\nwhere $|k\\rangle$ is the computational basis state corresponding to outcome $k$.\n\n### Why Measurement is Non-Unitary\nAll quantum gates are unitary matrices \u2014 they are reversible, deterministic operations on the state vector. Measurement breaks both of these properties:\n1. **Non-deterministic**: The outcome is random.\n2. **Irreversible**: You cannot reverse the collapse and recover the original state.\n\nThis is why measurement is treated specially in quantum circuit diagrams (shown as a meter symbol rather than a gate box).\n\n### Mid-Circuit Measurement\nModern quantum hardware supports **mid-circuit measurement**: you can measure a qubit partway through a circuit and use the classical result to conditionally apply future gates. This enables powerful applications like:\n- **Quantum error correction**: Measure syndrome qubits to detect errors without disturbing the logical qubit.\n- **Adaptive circuits**: Choose the next gate based on a measurement outcome (if/else logic).\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1, 1)  # 1 qubit, 1 classical bit\n\n# Create superposition\nqc.h(0)\n\n# Measure the qubit into classical bit 0\nqc.measure(0, 0)\n\nprint(qc.draw())\n\n# Running this on a simulator will give 0 and 1 each ~50% of the time\n```"
+}

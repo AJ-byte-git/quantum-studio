@@ -1,0 +1,300 @@
+{
+  "domain": "quantum",
+  "track": "Quantum Computing Structured Roadmap",
+  "sections": [
+    {
+      "level": "Beginner",
+      "description": "Mathematical foundations, qubits, single-qubit gates, and basic entanglement.",
+      "references": [
+        {
+          "title": "Qiskit Textbook (IBM)",
+          "url": "https://qiskit.org/learn"
+        },
+        {
+          "title": "Quantum Computation and Quantum Information \u2013 Nielsen & Chuang",
+          "url": "https://doi.org/10.1017/CBO9780511976667"
+        }
+      ],
+      "lessons": [
+        {
+          "id": "q-001",
+          "title": "Linear Algebra for Quantum Computing",
+          "content_path": "math/linear_algebra.md",
+          "prerequisites": []
+        },
+        {
+          "id": "q-002",
+          "title": "Complex Numbers & Bloch Sphere Representation",
+          "content_path": "math/complex_bloch.md",
+          "prerequisites": [
+            "q-001"
+          ]
+        },
+        {
+          "id": "q-003",
+          "title": "The Qubit",
+          "content_path": "concepts/qubit.md",
+          "prerequisites": [
+            "q-002"
+          ]
+        },
+        {
+          "id": "q-004",
+          "title": "Superposition Principle",
+          "content_path": "concepts/superposition.md",
+          "prerequisites": [
+            "q-003"
+          ]
+        },
+        {
+          "id": "q-005",
+          "title": "Measurement & Wavefunction Collapse",
+          "content_path": "concepts/measurement.md",
+          "prerequisites": [
+            "q-004"
+          ]
+        },
+        {
+          "id": "q-006",
+          "title": "Pauli Gates (X, Y, Z)",
+          "content_path": "gates/pauli.json",
+          "prerequisites": [
+            "q-004"
+          ]
+        },
+        {
+          "id": "q-007",
+          "title": "Hadamard Gate",
+          "content_path": "gates/h.json",
+          "prerequisites": [
+            "q-006"
+          ]
+        },
+        {
+          "id": "q-008",
+          "title": "Multi-Qubit Systems & Tensor Products",
+          "content_path": "concepts/multi_qubit.md",
+          "prerequisites": [
+            "q-005"
+          ]
+        },
+        {
+          "id": "q-009",
+          "title": "Entanglement Basics",
+          "content_path": "concepts/entanglement.md",
+          "prerequisites": [
+            "q-008"
+          ]
+        },
+        {
+          "id": "q-010",
+          "title": "Controlled Gates (CNOT / CX)",
+          "content_path": "gates/cx.json",
+          "prerequisites": [
+            "q-009"
+          ]
+        }
+      ]
+    },
+    {
+      "level": "Intermediate",
+      "description": "Universal gates, quantum circuits, protocols, and foundational algorithms.",
+      "references": [
+        {
+          "title": "MIT 8.370 Quantum Computation Course",
+          "url": "https://ocw.mit.edu/courses/8-370-quantum-computation-fall-2017/"
+        },
+        {
+          "title": "Quantum Algorithm Zoo",
+          "url": "https://quantumalgorithmzoo.org/"
+        }
+      ],
+      "lessons": [
+        {
+          "id": "q-011",
+          "title": "Rotation Gates (RX, RY, RZ)",
+          "content_path": "gates/rotation_gates.json",
+          "prerequisites": [
+            "q-010"
+          ]
+        },
+        {
+          "id": "q-012",
+          "title": "Phase Gates (S, T, P)",
+          "content_path": "gates/phase_gates.json",
+          "prerequisites": [
+            "q-011"
+          ]
+        },
+        {
+          "id": "q-013",
+          "title": "SWAP and Multi-Control Gates",
+          "content_path": "gates/multi_controlled.json",
+          "prerequisites": [
+            "q-010"
+          ]
+        },
+        {
+          "id": "q-014",
+          "title": "Quantum Circuits & Circuit Model",
+          "content_path": "circuits/quantum_circuits.md",
+          "prerequisites": [
+            "q-012"
+          ]
+        },
+        {
+          "id": "q-015",
+          "title": "Universal Gate Sets",
+          "content_path": "theory/universal_gates.md",
+          "prerequisites": [
+            "q-014"
+          ]
+        },
+        {
+          "id": "q-016",
+          "title": "Phase Kickback Phenomenon",
+          "content_path": "concepts/phase_kickback.md",
+          "prerequisites": [
+            "q-010"
+          ]
+        },
+        {
+          "id": "q-017",
+          "title": "Quantum Teleportation",
+          "content_path": "protocols/teleportation.md",
+          "prerequisites": [
+            "q-016"
+          ]
+        },
+        {
+          "id": "q-018",
+          "title": "Superdense Coding",
+          "content_path": "protocols/superdense_coding.md",
+          "prerequisites": [
+            "q-017"
+          ]
+        },
+        {
+          "id": "q-019",
+          "title": "Deutsch-Jozsa Algorithm",
+          "content_path": "algorithms/deutsch_jozsa.md",
+          "prerequisites": [
+            "q-015"
+          ]
+        },
+        {
+          "id": "q-020",
+          "title": "Grover's Search Algorithm",
+          "content_path": "algorithms/grover.md",
+          "prerequisites": [
+            "q-019"
+          ]
+        },
+        {
+          "id": "q-021",
+          "title": "Quantum Fourier Transform (QFT)",
+          "content_path": "algorithms/qft.md",
+          "prerequisites": [
+            "q-020"
+          ]
+        },
+        {
+          "id": "q-022",
+          "title": "Quantum Phase Estimation",
+          "content_path": "algorithms/qpe.md",
+          "prerequisites": [
+            "q-021"
+          ]
+        }
+      ]
+    },
+    {
+      "level": "Advanced",
+      "description": "Complex algorithms, hardware considerations, noise models, and variational methods.",
+      "references": [
+        {
+          "title": "Shor's Algorithm Original Paper",
+          "url": "https://doi.org/10.1137/S0097539795293172"
+        },
+        {
+          "title": "Preskill NISQ Paper",
+          "url": "https://arxiv.org/abs/1801.00862"
+        }
+      ],
+      "lessons": [
+        {
+          "id": "q-023",
+          "title": "Shor's Algorithm (Conceptual and Mathematical)",
+          "content_path": "algorithms/shor.md",
+          "prerequisites": [
+            "q-022"
+          ]
+        },
+        {
+          "id": "q-024",
+          "title": "Noise & Decoherence",
+          "content_path": "hardware/noise.md",
+          "prerequisites": [
+            "q-014"
+          ]
+        },
+        {
+          "id": "q-025",
+          "title": "Quantum Error Correction Basics",
+          "content_path": "error_correction/basics.md",
+          "prerequisites": [
+            "q-024"
+          ]
+        },
+        {
+          "id": "q-026",
+          "title": "NISQ Devices & Hardware Models",
+          "content_path": "hardware/nisq.md",
+          "prerequisites": [
+            "q-024"
+          ]
+        },
+        {
+          "id": "q-027",
+          "title": "Variational Quantum Algorithms (VQE, QAOA)",
+          "content_path": "algorithms/variational.md",
+          "prerequisites": [
+            "q-022"
+          ]
+        },
+        {
+          "id": "q-028",
+          "title": "Hamiltonian Simulation & Pauli Evolution",
+          "content_path": "algorithms/hamiltonian_simulation.md",
+          "prerequisites": [
+            "q-027"
+          ]
+        },
+        {
+          "id": "q-029",
+          "title": "Quantum Machine Learning (QML) Foundations",
+          "content_path": "algorithms/qml_basics.md",
+          "prerequisites": [
+            "q-027"
+          ]
+        },
+        {
+          "id": "q-030",
+          "title": "Quantum Key Distribution (BB84)",
+          "content_path": "protocols/bb84.md",
+          "prerequisites": [
+            "q-017"
+          ]
+        },
+        {
+          "id": "q-031",
+          "title": "Capstone: Design, Simulate, and Optimize a Quantum Algorithm",
+          "content_path": "projects/capstone.md",
+          "prerequisites": [
+            "q-028"
+          ]
+        }
+      ]
+    }
+  ]
+}

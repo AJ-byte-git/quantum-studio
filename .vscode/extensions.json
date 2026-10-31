@@ -1,0 +1,26 @@
+{
+    // ─────────────────────────────────────────────────────────────────────────
+    // QUANTUM STUDIO – Recommended VS Code extensions for contributors
+    //
+    // VS Code will prompt "Do you want to install the recommended extensions?"
+    // when the workspace is opened for the first time.
+    // ─────────────────────────────────────────────────────────────────────────
+    "recommendations": [
+        // TypeScript / JS
+        "dbaeumer.vscode-eslint",           // ESLint integration
+        "ms-vscode.vscode-typescript-next", // Latest TS language server
+
+        // Python (required for circuit_extractor.py editing + Pylance checks)
+        "ms-python.python",
+        "ms-python.pylance",
+        "pyrefly.pyrefly",                  // Pyrefly type checker (already in use)
+
+        // Extension development helpers
+        "ms-vscode.extension-test-runner",  // Run/debug extension tests inline
+        "connor4312.esbuild-problem-matchers",
+
+        // General productivity
+        "eamodio.gitlens",                  // Better git blame / history
+        "streetsidesoftware.code-spell-checker"
+    ]
+}

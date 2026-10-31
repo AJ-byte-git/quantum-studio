@@ -1,0 +1,56 @@
+{
+  "id": "rz",
+  "name": "RZ Gate",
+  "symbol": "RZ(\u03b8)",
+  "arity": 1,
+  "description": "The RZ gate applies a rotation of angle \u03b8 around the Z-axis of the Bloch Sphere. On most hardware, it is implemented as a virtual gate with zero error, making it the most efficient single-qubit gate.",
+  "matrix": "[[e^(-i\u03b8/2), 0], [0, e^(i\u03b8/2)]]",
+  "effects": {
+    "summary": "Applies a relative phase rotation of e^(i\u03b8) between the |0\u27e9 and |1\u27e9 components.",
+    "logic": "Maps |0\u27e9 \u2192 e^(-i\u03b8/2)|0\u27e9 and |1\u27e9 \u2192 e^(i\u03b8/2)|1\u27e9.",
+    "bloch": "Rotates the Bloch vector around the Z-axis by angle \u03b8."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Only when \u03b8 = 0",
+    "self_inverse": "No (RZ(\u03b8)\u207b\u00b9 = RZ(-\u03b8))",
+    "diagonal": "Yes \u2014 the matrix is diagonal",
+    "determinant": "1"
+  },
+  "key_identities": [
+    "RZ(\u03c0) = iZ (up to global phase)",
+    "RZ(\u03c0/2) = iS (up to global phase)",
+    "RZ(\u03c0/4) = e^(i\u03c0/8) T (up to global phase)",
+    "RZ(\u03b8)\u207b\u00b9 = RZ(-\u03b8)"
+  ],
+  "common_uses": [
+    "Virtual Z gates (zero-cost rotations in hardware)",
+    "Phase correction in Quantum Fourier Transform",
+    "Parameterized circuits",
+    "Phase kickback compensation"
+  ],
+  "examples": [
+    {
+      "input": "|+\u27e9 with \u03b8=\u03c0",
+      "output": "|-\u27e9 (phase flip in superposition)"
+    },
+    {
+      "input": "|0\u27e9 with any \u03b8",
+      "output": "e^(-i\u03b8/2)|0\u27e9 (global phase only, unobservable)"
+    }
+  ],
+  "warnings": [
+    "Applying RZ to a state in the computational basis only changes the global phase, which is unobservable upon measurement. The effect is only visible when the qubit is in a superposition."
+  ],
+  "references": [
+    {
+      "title": "Qiskit: RZGate",
+      "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.RZGate"
+    },
+    {
+      "title": "Virtual Z-gate paper",
+      "url": "https://arxiv.org/abs/1612.00858"
+    }
+  ],
+  "content": "### Detailed Overview\nThe RZ gate is a rotation around the **Z-axis** of the Bloch sphere by angle $\\theta$. On modern superconducting hardware (such as IBM Quantum), the RZ gate is implemented as a **virtual Z gate** \u2014 it is not a physical microwave pulse. Instead, it is applied by updating a classical software frame offset. This means it has effectively **zero error and zero time cost** on real hardware.\n\n### Mathematical Formulation\nThe RZ gate is defined as:\n$$ RZ(\\theta) = e^{-i\\theta Z/2} = \\begin{pmatrix} e^{-i\\theta/2} & 0 \\\\ 0 & e^{i\\theta/2} \\end{pmatrix} $$\n\nApplied to a generic state:\n$$ RZ(\\theta)(\\alpha|0\\rangle + \\beta|1\\rangle) = e^{-i\\theta/2}\\alpha|0\\rangle + e^{i\\theta/2}\\beta|1\\rangle $$\n\nNote that the relative phase between the two components changes by $e^{i\\theta}$, which is what shifts the Bloch vector around the Z-axis.\n\n### Relationship to Other Gates\nAll Z-axis phase gates are special cases of RZ:\n- $RZ(\\pi) = iZ$ (Pauli-Z up to global phase)\n- $RZ(\\pi/2) = iS$ (S gate up to global phase)\n- $RZ(\\pi/4) = e^{i\\pi/8} T$ (T gate up to global phase)\n\n### Qiskit Code Example\n```python\nimport math\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Create a superposition first\nqc.h(0)\n\n# Rotate 90 degrees around the Z-axis (same effect as S gate, up to global phase)\nqc.rz(math.pi / 2, 0)\n\nprint(qc.draw())\n```"
+}

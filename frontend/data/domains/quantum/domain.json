@@ -1,0 +1,13 @@
+{
+    "domain_id": "quantum",
+    "display_name": "Quantum Computing",
+    "language": "python",
+    "entry_points": [
+        "QuantumCircuit"
+    ],
+    "features": {
+        "hover": true,
+        "syntax_detection": true,
+        "tasks": true
+    }
+}

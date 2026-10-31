@@ -1,0 +1,42 @@
+{
+  "id": "x",
+  "name": "Pauli-X (NOT Gate)",
+  "symbol": "X",
+  "arity": 1,
+  "description": "The Pauli-X gate acts as the quantum equivalent of the classical NOT gate, flipping the computational basis state of a qubit from |0\u27e9 to |1\u27e9 and vice versa.",
+  "matrix": "[[0, 1], [1, 0]]",
+  "effects": {
+    "summary": "Flips the computational basis states.",
+    "logic": "Maps |0\u27e9 \u2192 |1\u27e9 and |1\u27e9 \u2192 |0\u27e9. It leaves the |+\u27e9 state unchanged.",
+    "bloch": "A 180\u00b0 (\u03c0 radians) rotation around the X-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (X\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "X = H Z H",
+    "X Y = iZ",
+    "X Z = -iY"
+  ],
+  "common_uses": [
+    "Flipping qubit states (quantum NOT)",
+    "State preparation",
+    "Quantum error correction (bit-flip code)",
+    "Superdense coding protocols"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "|1\u27e9" },
+    { "input": "|1\u27e9", "output": "|0\u27e9" },
+    { "input": "|+\u27e9", "output": "|+\u27e9" }
+  ],
+  "warnings": [
+    "Unlike a classical NOT, it only represents a bit-flip. Phase errors require a Z gate to correct."
+  ],
+  "references": [
+    { "title": "Qiskit: XGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.XGate" }
+  ],
+  "content": "### Detailed Overview\nThe Pauli-X gate is the fundamental quantum analogue to the classical logical NOT gate. In the computational basis (Z-basis), it perfectly flips the amplitude of the $|0\\rangle$ state to the $|1\\rangle$ state, and vice versa. Because it is Hermitian and Unitary, applying it twice results in the Identity operation ($X^2 = I$).\n\n### Mathematical Formulation\nIn Dirac notation, it can be written as an outer product:\n$$ X = |0\\rangle\\langle 1| + |1\\rangle\\langle 0| $$\n\nWhen applied to a generic state $|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle$, it swaps the probability amplitudes:\n$$ X|\\psi\\rangle = \\alpha|1\\rangle + \\beta|0\\rangle $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\n# Create a 1-qubit circuit\nqc = QuantumCircuit(1)\n\n# Apply Pauli-X gate to qubit 0\nqc.x(0)\n\n# The state transitions from |0\u27e9 to |1\u27e9\nprint(qc.draw())\n```"
+}

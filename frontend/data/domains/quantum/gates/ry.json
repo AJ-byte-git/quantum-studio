@@ -1,0 +1,43 @@
+{
+  "id": "ry",
+  "name": "RY Gate",
+  "symbol": "RY(\u03b8)",
+  "arity": 1,
+  "description": "The RY gate applies a rotation of angle \u03b8 around the Y-axis of the Bloch Sphere. It is unique among rotation gates in that it keeps all amplitudes real-valued when applied to a state with real amplitudes.",
+  "matrix": "[[cos(\u03b8/2), -sin(\u03b8/2)], [sin(\u03b8/2), cos(\u03b8/2)]]",
+  "effects": {
+    "summary": "Rotates the qubit state around the Y-axis by angle \u03b8, preserving real amplitudes.",
+    "logic": "Maps |0\u27e9 \u2192 cos(\u03b8/2)|0\u27e9 + sin(\u03b8/2)|1\u27e9 and |1\u27e9 \u2192 -sin(\u03b8/2)|0\u27e9 + cos(\u03b8/2)|1\u27e9.",
+    "bloch": "Rotates the Bloch vector around the Y-axis by angle \u03b8. RY(\u03c0) = iY (Pauli-Y up to global phase)."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Only when \u03b8 = 0 or \u03c0",
+    "self_inverse": "No (RY(\u03b8)\u207b\u00b9 = RY(-\u03b8))",
+    "real_valued": "Yes \u2014 the matrix has only real entries",
+    "determinant": "1"
+  },
+  "key_identities": [
+    "RY(\u03c0) = iY",
+    "RY(2\u03c0) = -I",
+    "RY(\u03b8)\u207b\u00b9 = RY(-\u03b8)"
+  ],
+  "common_uses": [
+    "State initialization with real probability amplitudes",
+    "Variational quantum eigensolver (VQE) ansatz layers",
+    "Quantum classifier circuits",
+    "Preparing arbitrary single-qubit states along the YZ-plane"
+  ],
+  "examples": [
+    { "input": "|0\u27e9 with \u03b8=\u03c0/2", "output": "(|0\u27e9 + |1\u27e9)/\u221a2 = |+\u27e9 (like Hadamard!)" },
+    { "input": "|0\u27e9 with \u03b8=\u03c0", "output": "i|1\u27e9 (bit flip with imaginary phase)" }
+  ],
+  "warnings": [
+    "RY(\u03c0/2) acts identically to the Hadamard gate only in terms of probabilities, but includes an extra phase factor. Use H when you need an exact superposition without phase considerations."
+  ],
+  "references": [
+    { "title": "Qiskit: RYGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.RYGate" },
+    { "title": "Wikipedia: Rotation Operator", "url": "https://en.wikipedia.org/wiki/Rotation_operator_(quantum_mechanics)" }
+  ],
+  "content": "### Detailed Overview\nThe RY gate is a parameterized rotation around the **Y-axis** of the Bloch sphere. What makes RY special is that its matrix has **purely real entries**. This means that when applied to a state with real-valued amplitudes, the resulting state also has real-valued amplitudes \u2014 no imaginary numbers are introduced.\n\n### Mathematical Formulation\nThe RY gate is defined as:\n$$ RY(\\theta) = e^{-i\\theta Y/2} = \\begin{pmatrix} \\cos(\\theta/2) & -\\sin(\\theta/2) \\\\ \\sin(\\theta/2) & \\cos(\\theta/2) \\end{pmatrix} $$\n\nApplied to the computational basis:\n- $RY(\\theta)|0\\rangle = \\cos(\\frac{\\theta}{2})|0\\rangle + \\sin(\\frac{\\theta}{2})|1\\rangle$\n- $RY(\\theta)|1\\rangle = -\\sin(\\frac{\\theta}{2})|0\\rangle + \\cos(\\frac{\\theta}{2})|1\\rangle$\n\nNotice that both amplitudes are **purely real and trigonometric** \u2014 no complex phases.\n\n### Practical Significance\nBecause RY keeps amplitudes real, it is the go-to gate for **state preparation** when you want to encode a classical probability distribution as quantum amplitudes without introducing imaginary components. This is heavily used in quantum classifiers and amplitude encoding strategies.\n\n### Qiskit Code Example\n```python\nimport math\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# RY(pi/2) creates an equal superposition (like Hadamard, but real-valued)\nqc.ry(math.pi / 2, 0)\n\nprint(qc.draw())\n```"
+}

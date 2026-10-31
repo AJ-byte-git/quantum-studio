@@ -1,0 +1,40 @@
+{
+  "id": "y",
+  "name": "Pauli-Y Gate",
+  "symbol": "Y",
+  "arity": 1,
+  "description": "The Pauli-Y gate equates to a bit-flip and a phase-flip combined, multiplied by the imaginary unit i. It represents a 180-degree rotation around the Y-axis.",
+  "matrix": "[[0, -i], [i, 0]]",
+  "effects": {
+    "summary": "Simultaneously flips the bit and applies an imaginary phase.",
+    "logic": "Maps |0\u27e9 \u2192 i|1\u27e9 and |1\u27e9 \u2192 -i|0\u27e9.",
+    "bloch": "A 180\u00b0 (\u03c0 radians) rotation around the Y-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (Y\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "Y = i X Z",
+    "Y X = -iZ",
+    "Y Z = iX"
+  ],
+  "common_uses": [
+    "Quantum error correction",
+    "Spin manipulation in physics simulations",
+    "State manipulation in algorithms"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "i|1\u27e9" },
+    { "input": "|1\u27e9", "output": "-i|0\u27e9" }
+  ],
+  "warnings": [
+    "Because it introduces complex phases (imaginary unit i), it often requires careful tracking of global and relative phases in circuits."
+  ],
+  "references": [
+    { "title": "Qiskit: YGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.YGate" }
+  ],
+  "content": "### Detailed Overview\nThe Pauli-Y gate applies both a bit flip (like the X gate) and a phase flip (like the Z gate), scaled by an imaginary phase. On the Bloch sphere, it is a rotation around the Y-axis by $\\pi$ radians. Because its matrix entries contain the imaginary unit $i$, it is a complex-valued operation, which is critical in quantum algorithms that rely on complex interference.\n\n### Mathematical Formulation\nIn Dirac notation, it can be written as:\n$$ Y = -i|0\\rangle\\langle 1| + i|1\\rangle\\langle 0| $$\n\nWhen applied to a generic state $|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle$:\n$$ Y|\\psi\\rangle = -i\\beta|0\\rangle + i\\alpha|1\\rangle $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\n# Create a 1-qubit circuit\nqc = QuantumCircuit(1)\n\n# Apply Pauli-Y gate to qubit 0\nqc.y(0)\n\nprint(qc.draw())\n```"
+}

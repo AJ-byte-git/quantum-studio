@@ -1,0 +1,39 @@
+{
+  "id": "tdg",
+  "name": "T\u2020 (T-Dagger) Gate",
+  "symbol": "T\u2020",
+  "arity": 1,
+  "description": "The T-dagger gate applies a -45-degree (-\u03c0/4) rotation around the Z-axis. It is the complex conjugate transpose (inverse) of the T gate.",
+  "matrix": "[[1, 0], [0, e^(-i\u03c0/4)]]",
+  "effects": {
+    "summary": "Applies a -\u03c0/4 phase shift to the |1\u27e9 state.",
+    "logic": "Maps |0\u27e9 \u2192 |0\u27e9 and |1\u27e9 \u2192 e^(-i\u03c0/4)|1\u27e9.",
+    "bloch": "A -45\u00b0 (-\u03c0/4 radians) rotation around the Z-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "No",
+    "self_inverse": "No",
+    "determinant": "e^(-i\u03c0/4)"
+  },
+  "key_identities": [
+    "T T\u2020 = I",
+    "T\u2020 T\u2020 = S\u2020"
+  ],
+  "common_uses": [
+    "Undoing a T gate",
+    "Quantum Phase Estimation (inverse operations)",
+    "Quantum Fourier Transform (inverse QFT)"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "|0\u27e9" },
+    { "input": "|1\u27e9", "output": "e^(-i\u03c0/4)|1\u27e9" }
+  ],
+  "warnings": [
+    "Like the T gate, T-dagger is a non-Clifford gate and represents a significant resource overhead in fault-tolerant architectures."
+  ],
+  "references": [
+    { "title": "Qiskit: TdgGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.TdgGate" }
+  ],
+  "content": "### Detailed Overview\nThe $T^\\dagger$ gate is the inverse of the T gate. While the T gate applies a $45^\\circ$ rotation around Z, $T^\\dagger$ applies a $-45^\\circ$ rotation. Because T gates are used to build universal quantum circuits, T-dagger gates are frequently required when reversing subroutines (uncomputing) to clear auxiliary qubits and disentangle states.\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ T^\\dagger = |0\\rangle\\langle 0| + e^{-i\\pi/4}|1\\rangle\\langle 1| $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Create a |+> state\nqc.h(0)\n\n# Apply the Tdg gate to rotate -45 degrees around Z\nqc.tdg(0)\n\nprint(qc.draw())\n```"
+}

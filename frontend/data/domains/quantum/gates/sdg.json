@@ -1,0 +1,41 @@
+{
+  "id": "sdg",
+  "name": "S\u2020 (S-Dagger) Gate",
+  "symbol": "S\u2020",
+  "arity": 1,
+  "description": "The S-dagger gate applies a -90-degree (-\u03c0/2) rotation around the Z-axis of the Bloch sphere. It is the complex conjugate transpose (inverse) of the S gate.",
+  "matrix": "[[1, 0], [0, -i]]",
+  "effects": {
+    "summary": "Applies a -\u03c0/2 phase shift to the |1\u27e9 state.",
+    "logic": "Maps |0\u27e9 \u2192 |0\u27e9 and |1\u27e9 \u2192 -i|1\u27e9.",
+    "bloch": "A -90\u00b0 (-\u03c0/2 radians) rotation around the Z-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "No",
+    "self_inverse": "No",
+    "determinant": "-i"
+  },
+  "key_identities": [
+    "S S\u2020 = I",
+    "S\u2020 S\u2020 = Z",
+    "S\u00b3 = S\u2020"
+  ],
+  "common_uses": [
+    "Undoing an S gate",
+    "Creating |-i\u27e9 basis state",
+    "Clifford circuits"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "|0\u27e9" },
+    { "input": "|1\u27e9", "output": "-i|1\u27e9" },
+    { "input": "|i\u27e9", "output": "|+\u27e9" }
+  ],
+  "warnings": [
+    "It is also often referred to as Sdg."
+  ],
+  "references": [
+    { "title": "Qiskit: SdgGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.SdgGate" }
+  ],
+  "content": "### Detailed Overview\nThe $S^\\dagger$ gate is the inverse of the S gate. Since quantum gates are unitary operations, their inverse is their conjugate transpose (denoted by the dagger $\\dagger$). The $S$ gate applies a $+90^\\circ$ rotation around Z, so $S^\\dagger$ applies a $-90^\\circ$ rotation. Together, $S S^\\dagger = I$.\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ S^\\dagger = |0\\rangle\\langle 0| - i|1\\rangle\\langle 1| $$\n\nWhen applied to a state $|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle$:\n$$ S^\\dagger|\\psi\\rangle = \\alpha|0\\rangle - i\\beta|1\\rangle $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Create a |+> state\nqc.h(0)\n\n# Apply the Sdg gate to rotate -90 degrees around Z\n# State becomes |-i> (often denoted as |R>)\nqc.sdg(0)\n\nprint(qc.draw())\n```"
+}

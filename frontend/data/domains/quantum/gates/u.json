@@ -1,0 +1,40 @@
+{
+  "id": "u",
+  "name": "U (Universal Unitary) Gate",
+  "symbol": "U(\u03b8, \u03c6, \u03bb)",
+  "arity": 1,
+  "description": "The U gate is the most general single-qubit quantum gate. It can implement any arbitrary single-qubit unitary operation using three Euler angles: \u03b8, \u03c6, and \u03bb.",
+  "matrix": "[[cos(\u03b8/2), -e^(i\u03bb)sin(\u03b8/2)], [e^(i\u03c6)sin(\u03b8/2), e^(i(\u03c6+\u03bb))cos(\u03b8/2)]]",
+  "effects": {
+    "summary": "Performs any arbitrary rotation on the Bloch sphere.",
+    "logic": "Transforms the state using three specified continuous angles.",
+    "bloch": "Can rotate any point on the Bloch sphere to any other point."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Only for specific angles",
+    "self_inverse": "Only for specific angles",
+    "determinant": "e^(i(\u03c6+\u03bb))"
+  },
+  "key_identities": [
+    "U(\u03c0, 0, \u03c0) = X",
+    "U(\u03c0, \u03c0/2, \u03c0/2) = Y",
+    "U(0, 0, \u03c0) = Z",
+    "U(\u03c0/2, 0, \u03c0) = H"
+  ],
+  "common_uses": [
+    "Hardware-level gate transpilation",
+    "Variational Quantum Eigensolver (VQE)",
+    "Quantum Machine Learning (parameterized circuits)"
+  ],
+  "examples": [
+    { "input": "|0\u27e9 with U(\u03c0/2, 0, \u03c0)", "output": "|+\u27e9 (Same as H gate)" }
+  ],
+  "warnings": [
+    "In Qiskit, U1, U2, and U3 gates have been deprecated in favor of this single unified U gate."
+  ],
+  "references": [
+    { "title": "Qiskit: UGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.UGate" }
+  ],
+  "content": "### Detailed Overview\nThe U gate (previously known in Qiskit as $U_3$) is the ultimate single-qubit gate. Because any single-qubit operation is represented by a $2 \\times 2$ unitary matrix, it can be parameterized entirely by three real-valued angles (often referred to as Euler angles): $\\theta$, $\\phi$, and $\\lambda$. By adjusting these three angles, you can recreate **any other single-qubit gate** exactly.\n\n### Mathematical Formulation\nIn matrix form, the U gate is defined as:\n$$ U(\\theta, \\phi, \\lambda) = \\begin{pmatrix} \\cos(\\frac{\\theta}{2}) & -e^{i\\lambda}\\sin(\\frac{\\theta}{2}) \\\\ e^{i\\phi}\\sin(\\frac{\\theta}{2}) & e^{i(\\phi+\\lambda)}\\cos(\\frac{\\theta}{2}) \\end{pmatrix} $$\n\n### Transpilation and Hardware\nWhen you write a quantum program using H, T, and S gates and send it to a real quantum computer (like IBM's superconducting chips), the hardware doesn't actually have a physical microwave pulse for an \"H\" gate. Instead, the quantum compiler (transpiler) breaks down your logical gates into a sequence of native $U$ gates (or rotation gates) and CNOTs that the physical microwave generators can emit.\n\n### Qiskit Code Example\n```python\nimport math\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Apply a U gate that perfectly mimics a Hadamard gate\n# theta = pi/2, phi = 0, lambda = pi\nqc.u(math.pi/2, 0, math.pi, 0)\n\nprint(qc.draw())\n```"
+}

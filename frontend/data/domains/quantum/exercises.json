@@ -1,0 +1,234 @@
+[
+    {
+        "id": "ex-001",
+        "domain": "quantum",
+        "title": "Create a Superposition",
+        "description": "Create a quantum circuit with 1 qubit and apply a Hadamard gate to put it into superposition.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*1\\s*\\)",
+                "message": "Circuit should have exactly 1 qubit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.h\\(\\s*0\\s*\\)",
+                "message": "Apply the Hadamard gate `.h(0)` to the qubit."
+            }
+        ]
+    },
+    {
+        "id": "ex-002",
+        "domain": "quantum",
+        "title": "Entangle Two Qubits",
+        "description": "Create a circuit with 2 qubits, apply H to the first, and then a CNOT from the first to the second.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*2\\s*\\)",
+                "message": "Circuit should have 2 qubits."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.h\\(\\s*0\\s*\\)",
+                "message": "Apply H to the first qubit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.cx\\(\\s*0,\\s*1\\s*\\)",
+                "message": "Apply CNOT from qubit 0 to 1."
+            }
+        ]
+    },
+    {
+        "id": "ex-003",
+        "domain": "quantum",
+        "title": "Apply Pauli-X Gate",
+        "description": "Create a circuit with 1 qubit and apply an X gate to flip its state.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*1\\s*\\)",
+                "message": "Circuit should have exactly 1 qubit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.x\\(\\s*0\\s*\\)",
+                "message": "Apply X gate `.x(0)`."
+            }
+        ]
+    },
+    {
+        "id": "ex-004",
+        "domain": "quantum",
+        "title": "Apply Pauli-Z Gate",
+        "description": "Create a circuit with 1 qubit and apply a Z gate to introduce a phase flip.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*1\\s*\\)",
+                "message": "Use exactly 1 qubit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.z\\(\\s*0\\s*\\)",
+                "message": "Apply Z gate `.z(0)`."
+            }
+        ]
+    },
+    {
+        "id": "ex-005",
+        "domain": "quantum",
+        "title": "Apply Rotation Gate RX",
+        "description": "Create a circuit with 1 qubit and apply an RX rotation with any angle.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*1\\s*\\)",
+                "message": "Use exactly 1 qubit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.rx\\(.*0\\s*\\)",
+                "message": "Apply RX rotation `.rx(theta, 0)`."
+            }
+        ]
+    },
+    {
+        "id": "ex-006",
+        "domain": "quantum",
+        "title": "Create Bell State",
+        "description": "Create a Bell state using H and CX gates on 2 qubits.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*2\\s*\\)",
+                "message": "Circuit must have 2 qubits."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.h\\(\\s*0\\s*\\)",
+                "message": "Apply H on qubit 0."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.cx\\(\\s*0,\\s*1\\s*\\)",
+                "message": "Apply CX from 0 to 1."
+            }
+        ]
+    },
+    {
+        "id": "ex-007",
+        "domain": "quantum",
+        "title": "Swap Two Qubits",
+        "description": "Create a circuit with 2 qubits and swap their states using SWAP gate.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*2\\s*\\)",
+                "message": "Use 2 qubits."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.swap\\(\\s*0,\\s*1\\s*\\)",
+                "message": "Apply SWAP gate `.swap(0,1)`."
+            }
+        ]
+    },
+    {
+        "id": "ex-008",
+        "domain": "quantum",
+        "title": "Controlled-Z Operation",
+        "description": "Create a circuit with 2 qubits and apply a CZ gate.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*2\\s*\\)",
+                "message": "Use 2 qubits."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.cz\\(\\s*0,\\s*1\\s*\\)",
+                "message": "Apply CZ gate `.cz(0,1)`."
+            }
+        ]
+    },
+    {
+        "id": "ex-009",
+        "domain": "quantum",
+        "title": "Toffoli Gate Usage",
+        "description": "Create a circuit with 3 qubits and apply a Toffoli (CCX) gate.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*3\\s*\\)",
+                "message": "Use 3 qubits."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.ccx\\(\\s*0,\\s*1,\\s*2\\s*\\)",
+                "message": "Apply Toffoli gate `.ccx(0,1,2)`."
+            }
+        ]
+    },
+    {
+        "id": "ex-010",
+        "domain": "quantum",
+        "title": "Add Measurement",
+        "description": "Create a circuit with 1 qubit and measure it.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*1,\\s*1\\s*\\)",
+                "message": "Circuit should include 1 classical bit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.measure\\(\\s*0,\\s*0\\s*\\)",
+                "message": "Measure qubit 0 into classical bit 0."
+            }
+        ]
+    },
+    {
+        "id": "ex-011",
+        "domain": "quantum",
+        "title": "Apply Multiple Gates Sequence",
+        "description": "Create a circuit with 1 qubit and apply H, then Z, then X.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*1\\s*\\)",
+                "message": "Use 1 qubit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.h\\(\\s*0\\s*\\).*\\.z\\(\\s*0\\s*\\).*\\.x\\(\\s*0\\s*\\)",
+                "message": "Apply H, Z, then X in order."
+            }
+        ]
+    },
+    {
+        "id": "ex-012",
+        "domain": "quantum",
+        "title": "Parameterized Circuit",
+        "description": "Create a circuit using RX and RZ gates with parameters.",
+        "rules": [
+            {
+                "type": "regex",
+                "pattern": "QuantumCircuit\\(\\s*1\\s*\\)",
+                "message": "Use 1 qubit."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.rx\\(",
+                "message": "Include an RX gate."
+            },
+            {
+                "type": "regex",
+                "pattern": "\\.rz\\(",
+                "message": "Include an RZ gate."
+            }
+        ]
+    }
+
+]

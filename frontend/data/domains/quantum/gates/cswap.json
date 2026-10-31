@@ -1,0 +1,37 @@
+{
+  "id": "cswap",
+  "name": "Fredkin (CSWAP) Gate",
+  "symbol": "CSWAP",
+  "arity": 3,
+  "description": "The Controlled-SWAP gate, also known as the Fredkin gate, acts on three qubits. It swaps the states of the two target qubits if and only if the control qubit is |1\u27e9.",
+  "matrix": "[[1,0,0,0,0,0,0,0], [0,1,0,0,0,0,0,0], [0,0,1,0,0,0,0,0], [0,0,0,1,0,0,0,0], [0,0,0,0,1,0,0,0], [0,0,0,0,0,0,1,0], [0,0,0,0,0,1,0,0], [0,0,0,0,0,0,0,1]]",
+  "effects": {
+    "summary": "Conditionally swaps the two target qubits.",
+    "logic": "Maps |1, a, b\u27e9 \u2192 |1, b, a\u27e9. If control is |0\u27e9, leaves targets unchanged."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (CSWAP\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "CSWAP = Universal for reversible classical computing"
+  ],
+  "common_uses": [
+    "Swap Test (measuring the overlap/similarity between two quantum states)",
+    "Reversible classical computation (Fredkin gate is a universal logic gate)",
+    "Quantum Machine Learning (QML)"
+  ],
+  "examples": [
+    { "input": "|1, 0, 1\u27e9", "output": "|1, 1, 0\u27e9" },
+    { "input": "|0, 0, 1\u27e9", "output": "|0, 0, 1\u27e9" }
+  ],
+  "warnings": [
+    "Synthesizing a CSWAP gate requires multiple CNOTs and T gates on physical hardware, resulting in significant depth."
+  ],
+  "references": [
+    { "title": "Qiskit: CSwapGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.CSwapGate" }
+  ],
+  "content": "### Detailed Overview\nThe Controlled-SWAP (CSWAP) gate, frequently called the **Fredkin gate**, is a 3-qubit gate. It examines the state of a control qubit; if the control is $|1\\rangle$, it swaps the states of the remaining two qubits. If the control is $|0\\rangle$, nothing happens.\n\nIn classical computing theory, the Fredkin gate is a *universal reversible logic gate*, meaning any classical logical operation (AND, OR, NOT) can be constructed entirely out of Fredkin gates without losing information (i.e., without increasing entropy).\n\n### The Swap Test\nOne of the most famous applications of the CSWAP gate in quantum computing is the **Swap Test**. The Swap Test takes an ancilla qubit (initialized to $|+\\rangle$) and uses it to control a CSWAP gate across two unknown quantum states, $|\\psi\\rangle$ and $|\\phi\\rangle$. By applying a final Hadamard to the ancilla and measuring it, we can calculate the inner product $|\\langle \\psi | \\phi \\rangle|^2$! This is effectively checking how \"similar\" two quantum states are, which is the cornerstone of Quantum Machine Learning.\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(3)\n\n# Put control in |1>\nqc.x(0)\n\n# Target A is |1>, Target B is |0>\nqc.x(1)\n\n# Swap targets if control is |1>\nqc.cswap(0, 1, 2)\n\nprint(qc.draw())\n```"
+}

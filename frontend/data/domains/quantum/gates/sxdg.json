@@ -1,0 +1,37 @@
+{
+  "id": "sxdg",
+  "name": "SX\u2020 (SX-Dagger) Gate",
+  "symbol": "\u221aX\u2020",
+  "arity": 1,
+  "description": "The SX-dagger gate is the inverse of the SX gate. It applies a -90 degree rotation around the X-axis and is part of IBM Quantum's native hardware basis gate set.",
+  "matrix": "1/2 * [[1-i, 1+i], [1+i, 1-i]]",
+  "effects": {
+    "summary": "Applies a -90\u00b0 rotation around the X-axis.",
+    "logic": "Maps |0\u27e9 \u2192 (1-i)|0\u27e9/2 + (1+i)|1\u27e9/2.",
+    "bloch": "A -90\u00b0 (-\u03c0/2 radian) rotation around the X-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "No",
+    "self_inverse": "No",
+    "determinant": "-i"
+  },
+  "key_identities": [
+    "SX \u00b7 SX\u2020 = I",
+    "SX\u2020\u00b2 = X (up to global phase)"
+  ],
+  "common_uses": [
+    "Inverse operations in IBM hardware native circuits",
+    "Uncomputing SX gate operations"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "(1-i)|0\u27e9/2 + (1+i)|1\u27e9/2" }
+  ],
+  "warnings": [
+    "Like SX, SX-dagger is primarily encountered in transpiled circuits. You typically don't write it explicitly in high-level Qiskit code."
+  ],
+  "references": [
+    { "title": "Qiskit: SXdgGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.SXdgGate" }
+  ],
+  "content": "### Detailed Overview\nThe $SX^\\dagger$ gate is the conjugate transpose of the SX gate. It applies a $-90^\\circ$ rotation around the X-axis, effectively undoing an SX gate. In IBM Quantum hardware, both SX and $SX^\\dagger$ are calibrated as native microwave pulses. Together with the virtual RZ gate, they form the complete single-qubit basis gate set.\n\n### Mathematical Formulation\n$$ SX^\\dagger = \\frac{1}{2}\\begin{pmatrix} 1-i & 1+i \\\\ 1+i & 1-i \\end{pmatrix} $$\n\nApplying SX followed by $SX^\\dagger$ returns the Identity:\n$$ SX \\cdot SX^\\dagger = I $$\n\nApplying it twice gives:\n$$ (SX^\\dagger)^2 = iX $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Apply SX then SXdg to get back to the original state\nqc.sx(0)\nqc.sxdg(0)\n\nprint(qc.draw())\n```"
+}

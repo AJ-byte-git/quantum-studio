@@ -1,0 +1,42 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Curriculum Definition",
+    "type": "object",
+    "properties": {
+        "domain": {
+            "type": "string"
+        },
+        "lessons": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "content_path": {
+                        "type": "string"
+                    },
+                    "prerequisites": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": [
+                    "id",
+                    "title",
+                    "content_path"
+                ]
+            }
+        }
+    },
+    "required": [
+        "domain",
+        "lessons"
+    ]
+}

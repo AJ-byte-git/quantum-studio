@@ -1,0 +1,42 @@
+{
+  "id": "h",
+  "name": "Hadamard Gate",
+  "symbol": "H",
+  "arity": 1,
+  "description": "The Hadamard gate creates an equal superposition of the computational basis states. It is the fundamental gateway to quantum parallelism.",
+  "matrix": "1/\u221a2 * [[1, 1], [1, -1]]",
+  "effects": {
+    "summary": "Creates superposition and performs a basis transformation.",
+    "logic": "Maps |0\u27e9 \u2192 |+\u27e9 and |1\u27e9 \u2192 |-\u27e9. Conversely, it maps |+\u27e9 \u2192 |0\u27e9 and |-\u27e9 \u2192 |1\u27e9.",
+    "bloch": "A 180\u00b0 (\u03c0 radians) rotation around the axis (X+Z)/\u221a2."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (H\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "H = (X + Z) / \u221a2",
+    "H X H = Z",
+    "H Z H = X",
+    "H Y H = -Y"
+  ],
+  "common_uses": [
+    "Initializing qubits into superposition",
+    "Basis transformation between Z-basis and X-basis",
+    "Quantum Fourier Transform (QFT)",
+    "Deutsch-Jozsa, Grover, and Shor algorithms"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "(|0\u27e9 + |1\u27e9) / \u221a2 \u2261 |+\u27e9" },
+    { "input": "|1\u27e9", "output": "(|0\u27e9 - |1\u27e9) / \u221a2 \u2261 |-\u27e9" }
+  ],
+  "warnings": [
+    "Applying H twice returns the qubit to its original basis state. It does not create entanglement on its own."
+  ],
+  "references": [
+    { "title": "Qiskit: HGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.HGate" }
+  ],
+  "content": "### Detailed Overview\nThe Hadamard gate (denoted as $H$) is one of the most widely used quantum gates. Its primary purpose is to take a state that has a definite value ($|0\\rangle$ or $|1\\rangle$) and put it into a perfectly balanced superposition of both states. \n\nWhen you measure a qubit immediately after applying a Hadamard gate to a $|0\\rangle$ or $|1\\rangle$ state, you have exactly a 50% probability of measuring a 0 and a 50% probability of measuring a 1. This acts as a true, fundamental quantum coin flip.\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ H = \\frac{1}{\\sqrt{2}} (|0\\rangle\\langle 0| + |0\\rangle\\langle 1| + |1\\rangle\\langle 0| - |1\\rangle\\langle 1|) $$\n\nWhen applied to a generic state:\n$$ H(\\alpha|0\\rangle + \\beta|1\\rangle) = \\frac{\\alpha + \\beta}{\\sqrt{2}}|0\\rangle + \\frac{\\alpha - \\beta}{\\sqrt{2}}|1\\rangle $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Put the qubit into superposition\nqc.h(0)\n\n# Uncompute the superposition back to |0>\nqc.h(0)\n\nprint(qc.draw())\n```"
+}

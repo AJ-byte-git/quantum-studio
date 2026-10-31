@@ -1,0 +1,41 @@
+{
+  "id": "sx",
+  "name": "SX Gate (\u221aX)",
+  "symbol": "\u221aX",
+  "arity": 1,
+  "description": "The SX gate (Square-root of X) applies a half-rotation around the X-axis. It is the native single-qubit gate on IBM Quantum hardware and is used alongside RZ to implement any single-qubit operation.",
+  "matrix": "1/2 * [[1+i, 1-i], [1-i, 1+i]]",
+  "effects": {
+    "summary": "Applies a 90\u00b0 rotation around the X-axis, creating an asymmetric superposition.",
+    "logic": "Maps |0\u27e9 \u2192 (1+i)|0\u27e9/2 + (1-i)|1\u27e9/2 and |1\u27e9 \u2192 (1-i)|0\u27e9/2 + (1+i)|1\u27e9/2.",
+    "bloch": "A 90\u00b0 (\u03c0/2 radian) rotation around the X-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "No",
+    "self_inverse": "No (SX\u00b2 = X, up to global phase)",
+    "determinant": "i"
+  },
+  "key_identities": [
+    "SX\u00b2 = X (up to global phase -1)",
+    "SX SX\u2020 = I",
+    "H = SX \u00b7 S \u00b7 SX (approximate)"
+  ],
+  "common_uses": [
+    "IBM Quantum native gate basis (basis gate set: {SX, RZ, CX})",
+    "Efficient compilation of single-qubit gates on real hardware",
+    "Replacing Hadamard in hardware-native circuits"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "(1+i)|0\u27e9/2 + (1-i)|1\u27e9/2" },
+    { "input": "|1\u27e9", "output": "(1-i)|0\u27e9/2 + (1+i)|1\u27e9/2" }
+  ],
+  "warnings": [
+    "The SX gate is primarily relevant at the transpilation level. You typically write circuits using H, X, etc., and the compiler converts them to SX + RZ combinations for the target hardware."
+  ],
+  "references": [
+    { "title": "Qiskit: SXGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.SXGate" },
+    { "title": "IBM Quantum Native Gate Sets", "url": "https://docs.quantum.ibm.com/guides/native-gates" }
+  ],
+  "content": "### Detailed Overview\nThe SX gate (also written as $\\sqrt{X}$) is a $90^\\circ$ rotation around the X-axis. It is the **native basis gate** for IBM Quantum superconducting processors. On physical hardware, this corresponds to a specific microwave pulse calibrated for each qubit.\n\nWhen you write a quantum program using high-level gates like Hadamard, the Qiskit transpiler converts them into a sequence of **SX and RZ gates** that the physical hardware can directly execute. The relationship is:\n$$ H = RZ(\\pi/2) \\cdot SX \\cdot RZ(\\pi/2) $$\n\n### Mathematical Formulation\nThe SX gate is defined as the matrix square root of the Pauli-X gate:\n$$ SX = \\sqrt{X} = \\frac{1}{2}\\begin{pmatrix} 1+i & 1-i \\\\ 1-i & 1+i \\end{pmatrix} = e^{i\\pi/4} RX(\\pi/2) $$\n\nApplying it twice gives Pauli-X (up to a global phase):\n$$ SX \\cdot SX = e^{i\\pi/2} X = iX $$\n\n### Why This Matters\nUnderstanding the SX gate is important for:\n1. **Reading Transpiled Circuits**: When you inspect an optimized circuit on IBM hardware, it looks like a sequence of SX and RZ gates.\n2. **Gate Count Optimization**: The transpiler minimizes the number of SX gates since they are the costliest physical operation (error-prone microwave pulses).\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Apply the SX gate directly\nqc.sx(0)\n\n# Apply it twice \u2192 equivalent to X gate (up to global phase)\nqc.sx(0)\n\nprint(qc.draw())\n```"
+}

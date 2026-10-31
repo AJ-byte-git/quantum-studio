@@ -1,0 +1,67 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Gate Definition",
+    "type": "object",
+    "properties": {
+        "id": {
+            "type": "string"
+        },
+        "name": {
+            "type": "string"
+        },
+        "symbol": {
+            "type": "string"
+        },
+        "arity": {
+            "type": "number"
+        },
+        "matrix": {
+            "type": "string",
+            "description": "Optional LaTeX or string representation of the matrix"
+        },
+        "effects": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            }
+        },
+        "properties": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "string"
+            }
+        },
+        "common_uses": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "warnings": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "references": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string"
+                    },
+                    "url": {
+                        "type": "string"
+                    }
+                }
+            }
+        }
+    },
+    "required": [
+        "id",
+        "name",
+        "symbol",
+        "arity"
+    ]
+}

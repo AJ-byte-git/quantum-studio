@@ -1,0 +1,40 @@
+{
+  "id": "swap",
+  "name": "SWAP Gate",
+  "symbol": "SWAP",
+  "arity": 2,
+  "description": "The SWAP gate exchanges the states of two qubits.",
+  "matrix": "[[1,0,0,0], [0,0,1,0], [0,1,0,0], [0,0,0,1]]",
+  "effects": {
+    "summary": "Swaps the quantum states of two distinct qubits.",
+    "logic": "Maps |a, b\u27e9 \u2192 |b, a\u27e9 for any basis states a and b."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (SWAP\u00b2 = I)",
+    "symmetric": "Yes (The two qubits are perfectly interchangeable)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "SWAP = CX(1,0) \u00b7 CX(0,1) \u00b7 CX(1,0)",
+    "SWAP = CX(0,1) \u00b7 CX(1,0) \u00b7 CX(0,1)"
+  ],
+  "common_uses": [
+    "Moving quantum information across a chip with limited connectivity",
+    "Routing in quantum compilers",
+    "Fermionic simulations"
+  ],
+  "examples": [
+    { "input": "|01\u27e9", "output": "|10\u27e9" },
+    { "input": "|10\u27e9", "output": "|01\u27e9" },
+    { "input": "|00\u27e9", "output": "|00\u27e9" }
+  ],
+  "warnings": [
+    "In physical hardware, a SWAP gate is extremely expensive. Because most hardware topologies don't have native SWAP operations, compilers synthesize it using 3 CNOT gates."
+  ],
+  "references": [
+    { "title": "Qiskit: SwapGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.SwapGate" }
+  ],
+  "content": "### Detailed Overview\nThe SWAP gate does exactly what its name implies: it exchanges the states of two qubits. If qubit A is in state $|\\psi\\rangle$ and qubit B is in state $|\\phi\\rangle$, applying the SWAP gate results in qubit A being in state $|\\phi\\rangle$ and qubit B in state $|\\psi\\rangle$.\n\nIn modern quantum hardware (like superconducting qubits), qubits are laid out on a physical grid (e.g., a heavy-hex lattice) and can only interact with their immediate physical neighbors. If an algorithm requires a CNOT between two qubits on opposite sides of the chip, the compiler will insert a chain of SWAP gates to move the states next to each other.\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ SWAP = |00\\rangle\\langle 00| + |01\\rangle\\langle 10| + |10\\rangle\\langle 01| + |11\\rangle\\langle 11| $$\n\n### Construction via CNOT\nA SWAP gate can be perfectly constructed using three alternating CNOT gates:\n$$ SWAP = CX_{a \\to b} \\cdot CX_{b \\to a} \\cdot CX_{a \\to b} $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(2)\n\n# Initialize qubit 0 to |1>\nqc.x(0)\n\n# Swap the states; qubit 0 becomes |0>, qubit 1 becomes |1>\nqc.swap(0, 1)\n\nprint(qc.draw())\n```"
+}

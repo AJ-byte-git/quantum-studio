@@ -1,0 +1,41 @@
+{
+  "id": "s",
+  "name": "S (Phase) Gate",
+  "symbol": "S",
+  "arity": 1,
+  "description": "The S gate, also known as the Phase gate or Z90 gate, applies a 90-degree (\u03c0/2) rotation around the Z-axis of the Bloch sphere. It multiplies the |1\u27e9 state by i.",
+  "matrix": "[[1, 0], [0, i]]",
+  "effects": {
+    "summary": "Applies a \u03c0/2 phase shift to the |1\u27e9 state.",
+    "logic": "Maps |0\u27e9 \u2192 |0\u27e9 and |1\u27e9 \u2192 i|1\u27e9.",
+    "bloch": "A 90\u00b0 (\u03c0/2 radians) rotation around the Z-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "No",
+    "self_inverse": "No (S\u00b2 = Z)",
+    "determinant": "i"
+  },
+  "key_identities": [
+    "S = \u221aZ (Square root of Z)",
+    "S\u00b2 = Z",
+    "S S\u2020 = I"
+  ],
+  "common_uses": [
+    "Clifford group generation (along with H and CNOT)",
+    "Creating complex superposition states",
+    "Quantum Error Correction (stabilizers)"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "|0\u27e9" },
+    { "input": "|1\u27e9", "output": "i|1\u27e9" },
+    { "input": "|+\u27e9", "output": "(|0\u27e9 + i|1\u27e9)/\u221a2 \u2261 |i\u27e9" }
+  ],
+  "warnings": [
+    "The S gate is not its own inverse! To undo an S gate, you must apply the S\u2020 (S-dagger/Sdg) gate."
+  ],
+  "references": [
+    { "title": "Qiskit: SGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.SGate" }
+  ],
+  "content": "### Detailed Overview\nThe S gate (often called the Phase gate) is a fundamental rotation around the Z-axis. It is known as the \"square root of Z\" because applying it twice results in the Pauli-Z gate ($S^2 = Z$). It introduces an imaginary phase of $i$ to the $|1\\rangle$ component. It is a critical member of the Clifford group, meaning circuits made entirely of H, S, and CNOT gates can be efficiently simulated classically (Gottesman-Knill theorem).\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ S = |0\\rangle\\langle 0| + i|1\\rangle\\langle 1| $$\n\nWhen applied to a state $|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle$:\n$$ S|\\psi\\rangle = \\alpha|0\\rangle + i\\beta|1\\rangle $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Create a |+> state\nqc.h(0)\n\n# Apply the S gate to rotate 90 degrees around Z\n# State becomes |i>\nqc.s(0)\n\nprint(qc.draw())\n```"
+}

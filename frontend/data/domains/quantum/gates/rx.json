@@ -1,0 +1,42 @@
+{
+  "id": "rx",
+  "name": "RX Gate",
+  "symbol": "RX(\u03b8)",
+  "arity": 1,
+  "description": "The RX gate applies a rotation of angle \u03b8 around the X-axis of the Bloch Sphere. It is the continuous, parameterized version of the Pauli-X gate.",
+  "matrix": "[[cos(\u03b8/2), -i\u00b7sin(\u03b8/2)], [-i\u00b7sin(\u03b8/2), cos(\u03b8/2)]]",
+  "effects": {
+    "summary": "Rotates the qubit state around the X-axis by a continuous angle \u03b8.",
+    "logic": "Maps |0\u27e9 \u2192 cos(\u03b8/2)|0\u27e9 - i\u00b7sin(\u03b8/2)|1\u27e9 and |1\u27e9 \u2192 -i\u00b7sin(\u03b8/2)|0\u27e9 + cos(\u03b8/2)|1\u27e9.",
+    "bloch": "Rotates the Bloch vector around the X-axis by angle \u03b8. RX(\u03c0) = -iX (Pauli-X up to global phase)."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Only when \u03b8 = 0 or \u03c0",
+    "self_inverse": "No (RX(\u03b8)\u207b\u00b9 = RX(-\u03b8))",
+    "determinant": "1"
+  },
+  "key_identities": [
+    "RX(\u03c0) = -iX",
+    "RX(2\u03c0) = -I (global phase)",
+    "RX(\u03b8)\u207b\u00b9 = RX(-\u03b8)"
+  ],
+  "common_uses": [
+    "State preparation for variational algorithms (VQE, QAOA)",
+    "Parameterized quantum circuits (ansatz design)",
+    "Quantum machine learning feature maps",
+    "Pulse-level hardware control on superconducting qubits"
+  ],
+  "examples": [
+    { "input": "|0\u27e9 with \u03b8=\u03c0", "output": "-i|1\u27e9 (bit flip with phase)" },
+    { "input": "|0\u27e9 with \u03b8=\u03c0/2", "output": "(|0\u27e9 - i|1\u27e9)/\u221a2" }
+  ],
+  "warnings": [
+    "RX(\u03c0) is NOT the same as the Pauli-X gate \u2014 it differs by a global phase of -i. In practice, global phases are unobservable, but they matter in controlled gates."
+  ],
+  "references": [
+    { "title": "Qiskit: RXGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.RXGate" },
+    { "title": "Wikipedia: Rotation Operator", "url": "https://en.wikipedia.org/wiki/Rotation_operator_(quantum_mechanics)" }
+  ],
+  "content": "### Detailed Overview\nThe RX gate applies an arbitrary rotation around the **X-axis** of the Bloch sphere by an angle $\\theta$. Unlike the Pauli-X gate, which always performs a fixed $\\pi$-rotation, the RX gate accepts a continuous parameter, making it a fundamental building block in **variational quantum algorithms** like VQE and QAOA.\n\n### Mathematical Formulation\nThe RX gate is defined as the matrix exponential of the Pauli-X operator:\n$$ RX(\\theta) = e^{-i\\theta X/2} = \\begin{pmatrix} \\cos(\\theta/2) & -i\\sin(\\theta/2) \\\\ -i\\sin(\\theta/2) & \\cos(\\theta/2) \\end{pmatrix} $$\n\nApplied to the computational basis:\n- $RX(\\theta)|0\\rangle = \\cos(\\frac{\\theta}{2})|0\\rangle - i\\sin(\\frac{\\theta}{2})|1\\rangle$\n- $RX(\\theta)|1\\rangle = -i\\sin(\\frac{\\theta}{2})|0\\rangle + \\cos(\\frac{\\theta}{2})|1\\rangle$\n\n### Variational Circuits\nIn variational quantum computing, RX gates serve as **trainable parameters**. Each angle $\\theta$ is treated as a classical variable that a classical optimizer (like gradient descent) tunes to minimize a cost function.\n\n### Qiskit Code Example\n```python\nimport math\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Apply an RX rotation of pi/4 (45 degrees) around the X-axis\nqc.rx(math.pi / 4, 0)\n\nprint(qc.draw())\n```"
+}

@@ -1,0 +1,42 @@
+{
+  "id": "id",
+  "name": "Identity Gate",
+  "symbol": "I",
+  "arity": 1,
+  "description": "The Identity gate leaves the qubit's state completely unchanged. It mathematically corresponds to a \"do nothing\" operation.",
+  "matrix": "[[1, 0], [0, 1]]",
+  "effects": {
+    "summary": "Does absolutely nothing to the state.",
+    "logic": "Maps |0\u27e9 \u2192 |0\u27e9 and |1\u27e9 \u2192 |1\u27e9.",
+    "bloch": "No rotation. The state remains exactly where it was."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (I\u00b2 = I)",
+    "determinant": "1"
+  },
+  "key_identities": [
+    "X\u00b2 = I",
+    "Y\u00b2 = I",
+    "Z\u00b2 = I",
+    "H\u00b2 = I"
+  ],
+  "common_uses": [
+    "Padding circuits to ensure simultaneous execution boundaries",
+    "Mathematical proofs and algorithm design",
+    "Noise modeling (idling qubits experience decoherence)"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "|0\u27e9" },
+    { "input": "|1\u27e9", "output": "|1\u27e9" },
+    { "input": "|\u03c8\u27e9", "output": "|\u03c8\u27e9" }
+  ],
+  "warnings": [
+    "While mathematically trivial, in physical hardware, an identity gate implies 'idling' for a specific duration, during which the qubit may suffer from T1 (relaxation) or T2 (dephasing) noise."
+  ],
+  "references": [
+    { "title": "Qiskit: IGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.IGate" }
+  ],
+  "content": "### Detailed Overview\nThe Identity matrix (often denoted as $I$ or $id$) is the trivial quantum operation. It applies a 1-to-1 mapping where every state is returned exactly as it was provided. It forms the identity element for the group of unitary operations acting on a Hilbert space.\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ I = |0\\rangle\\langle 0| + |1\\rangle\\langle 1| $$\n\nWhen applied to any generic state $|\\psi\\rangle$:\n$$ I|\\psi\\rangle = |\\psi\\rangle $$\n\n### Practical Importance\nIn quantum algorithms and transpilation, the Identity gate is frequently used for **padding**. When optimizing quantum circuits for physical hardware, operations must often align on specific time intervals. An Identity gate acts as a placeholder to tell the compiler to wait and do nothing on this qubit while an operation finishes on another qubit. During this time, physical qubits are exposed to environmental noise.\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Apply the Identity gate (does nothing)\nqc.id(0)\n\nprint(qc.draw())\n```"
+}

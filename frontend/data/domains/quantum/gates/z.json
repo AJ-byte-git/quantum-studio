@@ -1,0 +1,42 @@
+{
+  "id": "z",
+  "name": "Pauli-Z (Phase-Flip Gate)",
+  "symbol": "Z",
+  "arity": 1,
+  "description": "The Pauli-Z gate acts as a phase-flip. It leaves the |0\u27e9 state unchanged and multiplies the |1\u27e9 state by -1, shifting its phase by \u03c0.",
+  "matrix": "[[1, 0], [0, -1]]",
+  "effects": {
+    "summary": "Flips the phase of the |1\u27e9 state.",
+    "logic": "Maps |0\u27e9 \u2192 |0\u27e9 and |1\u27e9 \u2192 -|1\u27e9.",
+    "bloch": "A 180\u00b0 (\u03c0 radians) rotation around the Z-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (Z\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "Z = H X H",
+    "Z X = iY",
+    "Z Y = -iX"
+  ],
+  "common_uses": [
+    "Phase-flip error modeling",
+    "Superdense coding",
+    "Grover's diffusion operator / Oracles",
+    "Changing the relative phase of superposition states"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "|0\u27e9" },
+    { "input": "|1\u27e9", "output": "-|1\u27e9" },
+    { "input": "|+\u27e9", "output": "|-\u27e9" }
+  ],
+  "warnings": [
+    "Applying Z to a computational basis state (|0\u27e9 or |1\u27e9) results in a state with the same probabilities. The phase change is only observable in superposition."
+  ],
+  "references": [
+    { "title": "Qiskit: ZGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.ZGate" }
+  ],
+  "content": "### Detailed Overview\nThe Pauli-Z gate is known as the phase-flip gate. It has no effect on the state $|0\\rangle$, but it maps $|1\\rangle$ to $-|1\\rangle$. While this change is invisible if you immediately measure the qubit in the Z-basis (since $|-1|^2 = 1$), it completely changes the interference patterns in superposition. For example, it transforms the $|+\\rangle$ state into the $|-\\rangle$ state.\n\n### Mathematical Formulation\nIn Dirac notation, it can be written as:\n$$ Z = |0\\rangle\\langle 0| - |1\\rangle\\langle 1| $$\n\nWhen applied to a generic state $|\\psi\\rangle = \\alpha|0\\rangle + \\beta|1\\rangle$, it flips the sign of the $\\beta$ coefficient:\n$$ Z|\\psi\\rangle = \\alpha|0\\rangle - \\beta|1\\rangle $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Create a superposition state |+>\nqc.h(0)\n\n# Apply Z gate to flip phase, creating |-> state\nqc.z(0)\n\nprint(qc.draw())\n```"
+}

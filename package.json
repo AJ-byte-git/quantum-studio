@@ -1,0 +1,111 @@
+{
+  "name": "quantum-studio",
+  "displayName": "Quantum Studio",
+  "description": "Interactive Qiskit development environment for VS Code",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.108.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "quantum-studio-sidebar",
+          "title": "Quantum Studio",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "quantum-studio-sidebar": [
+        {
+          "type": "webview",
+          "id": "quantum-studio-sidebar",
+          "name": "Quantum Studio",
+          "visibility": "visible"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Quantum Studio",
+      "properties": {
+        "quantumStudio.features.hover": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable/disable quantum syntax hover information."
+        },
+        "quantumStudio.features.sidebar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable/disable the Quantum Studio sidebar."
+        },
+        "quantumStudio.features.healthCheck": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable/disable the health check command."
+        },
+        "quantumStudio.telemetry.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable/disable anonymous usage telemetry (opt-in)."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "quantum-studio.helloWorld",
+        "title": "Hello World"
+      },
+      {
+        "command": "quantum-studio.healthCheck",
+        "title": "Quantum Studio: Health Check"
+      },
+      {
+        "command": "quantum-studio.toggleDomain",
+        "title": "Quantum Studio: Toggle Domain"
+      },
+      {
+        "command": "quantum-studio.showDocumentation",
+        "title": "Quantum Studio: Show Documentation"
+      },
+      {
+        "command": "quantum-studio.login",
+        "title": "Quantum Studio: Login"
+      },
+      {
+        "command": "quantum-studio.logout",
+        "title": "Quantum Studio: Logout"
+      },
+      {
+        "command": "quantum-studio.resetProgress",
+        "title": "Quantum Studio: Reset Progress"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint frontend/src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "22.x",
+    "@types/vscode": "^1.109.0",
+    "@vscode/test-cli": "^0.0.12",
+    "@vscode/test-electron": "^2.5.2",
+    "eslint": "^9.39.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.54.0"
+  },
+  "dependencies": {
+    "katex": "^0.16.45"
+  }
+}

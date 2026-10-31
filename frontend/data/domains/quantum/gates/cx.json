@@ -1,0 +1,44 @@
+{
+  "id": "cx",
+  "name": "CNOT (Controlled-NOT)",
+  "symbol": "CX",
+  "arity": 2,
+  "description": "The CNOT gate acts on two qubits: a control and a target. It flips the target qubit (applies Pauli-X) if and only if the control qubit is |1\u27e9.",
+  "matrix": "[[1,0,0,0], [0,1,0,0], [0,0,0,1], [0,0,1,0]]",
+  "effects": {
+    "summary": "Conditionally flips the target qubit.",
+    "logic": "Maps |c, t\u27e9 \u2192 |c, c \u2295 t\u27e9 (where \u2295 is XOR).",
+    "bloch": "Creates entanglement, meaning the combined state can no longer be represented as individual Bloch spheres."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (CX\u00b2 = I)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "CX\u00b2 = I",
+    "(I \u2297 H) CX (I \u2297 H) = CZ",
+    "(H \u2297 H) CX (H \u2297 H) = CX (with control/target reversed)"
+  ],
+  "common_uses": [
+    "Creating entanglement (Bell states)",
+    "Quantum teleportation",
+    "Reversible classical logic (XOR)",
+    "Parity measurement"
+  ],
+  "examples": [
+    { "input": "|00\u27e9", "output": "|00\u27e9" },
+    { "input": "|01\u27e9", "output": "|01\u27e9" },
+    { "input": "|10\u27e9", "output": "|11\u27e9" },
+    { "input": "|11\u27e9", "output": "|10\u27e9" },
+    { "input": "|+0\u27e9", "output": "(|00\u27e9 + |11\u27e9)/\u221a2 (Bell state \u03a6+)" }
+  ],
+  "warnings": [
+    "In physical hardware, CNOT gates are much slower and far more error-prone than single-qubit gates. Deep circuits with many CNOTs will suffer high decoherence."
+  ],
+  "references": [
+    { "title": "Qiskit: CXGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.CXGate" }
+  ],
+  "content": "### Detailed Overview\nThe Controlled-NOT (CNOT or CX) gate is the quintessential two-qubit gate. It is the primary means of generating entanglement in quantum computing. It performs an XOR operation: the target qubit is inverted (NOT) if the control qubit is in the state $|1\\rangle$; otherwise, the target is left alone.\n\nWhen the control qubit is in a superposition (like $|+\\rangle$), the CNOT gate entangles the two qubits. This means the measurement outcome of one qubit becomes perfectly correlated with the other.\n\n### Mathematical Formulation\nIn Dirac notation, treating the first qubit as the control and the second as the target:\n$$ CX = |0\\rangle\\langle 0| \\otimes I + |1\\rangle\\langle 1| \\otimes X $$\n\n### The Reversed CNOT Identity\nA fascinating property of the CNOT gate is that applying Hadamard gates to both qubits before and after the CNOT effectively reverses the direction of the control and target:\n$$ (H \\otimes H) CX_{c \\to t} (H \\otimes H) = CX_{t \\to c} $$\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\n# Create a 2-qubit circuit\nqc = QuantumCircuit(2)\n\n# Create a superposition on the control qubit\nqc.h(0)\n\n# Apply CNOT with control=0, target=1\n# This creates the Bell State |\\Phi^+> = (|00> + |11>)/sqrt(2)\nqc.cx(0, 1)\n\nprint(qc.draw())\n```"
+}

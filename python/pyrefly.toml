@@ -1,0 +1,36 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# pyrefly.toml  —  Pyrefly type-checker configuration
+# Scope: python/ directory only (circuit_extractor.py)
+#
+# Why this file exists
+# ────────────────────
+# `circuit_extractor.py` imports qiskit inside a try/except ImportError block
+# because qiskit is an OPTIONAL runtime dependency — it is installed by the
+# end-user, not bundled with the extension.
+#
+# Pyrefly performs static analysis and cannot see the try/except guard, so it
+# reports `missing-import` for `qiskit` and `qiskit.qasm2`. This config tells
+# Pyrefly to skip those checks for this file.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Use the system python3 interpreter for type stubs.
+# Change to ".venv/bin/python3" if you use a virtualenv.
+python_interpreter = "python3"
+
+# Treat qiskit as a known third-party package even if it isn't installed.
+# This suppresses `missing-import` without disabling all type checking.
+[third_party]
+known_third_party = ["qiskit"]
+
+# Per-file overrides ──────────────────────────────────────────────────────────
+[[files]]
+# Target only the extractor script — leave everything else fully type-checked.
+include = ["circuit_extractor.py"]
+
+# Suppress import-related errors for this file only.
+# `missing-import`  → qiskit / qiskit.qasm2 not installed in dev environment
+# `import-untyped`  → qiskit ships with partial type stubs
+errors_to_ignore = [
+    "missing-import",
+    "import-untyped"
+]

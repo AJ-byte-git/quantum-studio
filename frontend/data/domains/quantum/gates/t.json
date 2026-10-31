@@ -1,0 +1,41 @@
+{
+  "id": "t",
+  "name": "T (\u03c0/4 Phase) Gate",
+  "symbol": "T",
+  "arity": 1,
+  "description": "The T gate applies a 45-degree (\u03c0/4) rotation around the Z-axis. It is known as the \"square root of S\" or the \"fourth root of Z\" gate.",
+  "matrix": "[[1, 0], [0, e^(i\u03c0/4)]]",
+  "effects": {
+    "summary": "Applies a \u03c0/4 phase shift to the |1\u27e9 state.",
+    "logic": "Maps |0\u27e9 \u2192 |0\u27e9 and |1\u27e9 \u2192 e^(i\u03c0/4)|1\u27e9.",
+    "bloch": "A 45\u00b0 (\u03c0/4 radians) rotation around the Z-axis of the Bloch sphere."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "No",
+    "self_inverse": "No (T\u00b2 = S)",
+    "determinant": "e^(i\u03c0/4)"
+  },
+  "key_identities": [
+    "T = \u221aS (Square root of S)",
+    "T\u2074 = Z",
+    "T T\u2020 = I"
+  ],
+  "common_uses": [
+    "Achieving universal quantum computation (non-Clifford gate)",
+    "Quantum Phase Estimation (QPE)",
+    "Quantum Fourier Transform (QFT)"
+  ],
+  "examples": [
+    { "input": "|0\u27e9", "output": "|0\u27e9" },
+    { "input": "|1\u27e9", "output": "e^(i\u03c0/4)|1\u27e9" }
+  ],
+  "warnings": [
+    "The T gate is not in the Clifford group. While H, S, and CNOT can be easily simulated classically, T gates introduce \"magic states\" that make classical simulation exponentially hard.",
+    "In fault-tolerant architectures, T gates are the most expensive gates to implement due to magic state distillation."
+  ],
+  "references": [
+    { "title": "Qiskit: TGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.TGate" }
+  ],
+  "content": "### Detailed Overview\nThe T gate (sometimes called the $\\pi/8$ gate due to an alternative global phase formulation) represents a $45^\\circ$ rotation around the Z-axis. Because $T^2 = S$ and $T^4 = Z$, it is the \"fourth root of Z\". The T gate is exceptionally important because, when added to the set of Clifford gates (H, S, CNOT), it makes the gate set **Universal**, meaning any quantum operation can be approximated to arbitrary precision.\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ T = |0\\rangle\\langle 0| + e^{i\\pi/4}|1\\rangle\\langle 1| $$\n\nWhen applied to a generic state:\n$$ T (\\alpha|0\\rangle + \\beta|1\\rangle) = \\alpha|0\\rangle + \\beta e^{i\\pi/4}|1\\rangle $$\n\n### T-Count and Resource Estimation\nIn advanced quantum computing, algorithms are often benchmarked by their \"T-count\" or \"T-depth.\" Because T-gates cannot be performed transversally in most standard error-correcting codes (like the Surface Code), they require a complex protocol called *Magic State Distillation*, making them thousands of times more \"expensive\" in terms of physical qubits and time than Clifford gates.\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(1)\n\n# Create superposition\nqc.h(0)\n\n# Apply T gate to rotate 45 degrees around Z\nqc.t(0)\n\nprint(qc.draw())\n```"
+}

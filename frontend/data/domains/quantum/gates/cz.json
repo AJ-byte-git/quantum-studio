@@ -1,0 +1,41 @@
+{
+  "id": "cz",
+  "name": "CZ (Controlled-Z)",
+  "symbol": "CZ",
+  "arity": 2,
+  "description": "The CZ gate acts on two qubits. It applies a Pauli-Z (phase flip) to the target qubit if and only if the control qubit is |1\u27e9.",
+  "matrix": "[[1,0,0,0], [0,1,0,0], [0,0,1,0], [0,0,0,-1]]",
+  "effects": {
+    "summary": "Conditionally flips the phase of the |11\u27e9 state.",
+    "logic": "Maps |1, 1\u27e9 \u2192 -|1, 1\u27e9. All other basis states remain unchanged."
+  },
+  "properties": {
+    "unitary": "Yes",
+    "hermitian": "Yes",
+    "self_inverse": "Yes (CZ\u00b2 = I)",
+    "symmetric": "Yes (Control and Target are interchangeable!)",
+    "determinant": "-1"
+  },
+  "key_identities": [
+    "CZ = (I \u2297 H) CX (I \u2297 H)",
+    "CZ(c, t) = CZ(t, c)"
+  ],
+  "common_uses": [
+    "Graph states and cluster states for Measurement-Based Quantum Computing (MBQC)",
+    "Grover's Oracle implementation (Phase Oracles)",
+    "Quantum Error Correction (surface code stabilizers)"
+  ],
+  "examples": [
+    { "input": "|01\u27e9", "output": "|01\u27e9" },
+    { "input": "|10\u27e9", "output": "|10\u27e9" },
+    { "input": "|11\u27e9", "output": "-|11\u27e9" },
+    { "input": "|++\u27e9", "output": "(|00\u27e9 + |01\u27e9 + |10\u27e9 - |11\u27e9)/2" }
+  ],
+  "warnings": [
+    "Unlike the CNOT gate, the physical direction of the CZ gate does not matter. The control and target qubits can be swapped with absolutely no mathematical difference."
+  ],
+  "references": [
+    { "title": "Qiskit: CZGate", "url": "https://docs.quantum.ibm.com/api/qiskit/qiskit.circuit.library.CZGate" }
+  ],
+  "content": "### Detailed Overview\nThe Controlled-Z (CZ) gate is a fundamental two-qubit gate. It applies a phase of $-1$ exclusively to the $|11\\rangle$ state. \n\nOne of the most remarkable properties of the CZ gate is its **symmetry**. In a CNOT gate, swapping the control and target yields a completely different operation. But in a CZ gate, swapping the control and target has zero mathematical effect! This is because the operation only applies a phase when *both* qubits are $1$.\n\n### Mathematical Formulation\nIn Dirac notation:\n$$ CZ = |00\\rangle\\langle 00| + |01\\rangle\\langle 01| + |10\\rangle\\langle 10| - |11\\rangle\\langle 11| $$\nOr equivalently:\n$$ CZ = I \\otimes I - 2|11\\rangle\\langle 11| $$\n\n### Relationship with CNOT\nA CZ gate can be constructed from a CNOT gate by sandwiching the target qubit in Hadamard gates. This converts the phase-flip (Z) into a bit-flip (X) and vice versa.\n\n### Qiskit Code Example\n```python\nfrom qiskit import QuantumCircuit\n\nqc = QuantumCircuit(2)\n\n# Put both qubits in superposition\nqc.h([0, 1])\n\n# Apply CZ (this creates a highly entangled Cluster State)\nqc.cz(0, 1)\n\nprint(qc.draw())\n```"
+}

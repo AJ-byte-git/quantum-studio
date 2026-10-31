@@ -1,0 +1,52 @@
+{
+    "gemini": {
+        "400": {
+            "title": "Bad Request",
+            "description": "The request was malformed or missing required fields. Check your prompt format.",
+            "action": "Try rephrasing your message."
+        },
+        "401": {
+            "title": "Unauthorized",
+            "description": "Your API key is invalid or has been revoked.",
+            "action": "Go to Settings and add a new valid API key."
+        },
+        "403": {
+            "title": "Forbidden",
+            "description": "Your API key does not have permission to use this model or feature.",
+            "action": "Check your Gemini API key permissions at ai.google.dev."
+        },
+        "404": {
+            "title": "Model Not Found",
+            "description": "The specified Gemini model does not exist or is unavailable.",
+            "action": "Check the model name in your API key settings (e.g. gemini-2.0-flash)."
+        },
+        "429": {
+            "title": "Rate Limit / Quota Exceeded",
+            "description": "You have exceeded the request quota or rate limit for this API key.",
+            "action": "Add another API key in Settings to enable automatic fallback, or wait before retrying.",
+            "docs": "https://ai.google.dev/gemini-api/docs/rate-limits"
+        },
+        "500": {
+            "title": "Gemini Server Error",
+            "description": "Google's Gemini API encountered an internal error.",
+            "action": "This is a temporary Google-side issue. Please try again in a moment."
+        },
+        "503": {
+            "title": "Gemini Service Unavailable",
+            "description": "The Gemini API is temporarily unavailable or overloaded.",
+            "action": "Please wait a few seconds and try again."
+        },
+        "504": {
+            "title": "Request Timed Out",
+            "description": "The request to Gemini took too long and was cancelled.",
+            "action": "Your prompt may be too long, or the network is slow. Try a shorter message."
+        }
+    },
+    "network": {
+        "502": {
+            "title": "Cannot Reach Gemini",
+            "description": "The backend could not connect to Google's Gemini API.",
+            "action": "Check your internet connection and try again."
+        }
+    }
+}

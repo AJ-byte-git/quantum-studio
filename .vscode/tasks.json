@@ -1,0 +1,214 @@
+{
+    // ─────────────────────────────────────────────────────────────────────────
+    // QUANTUM STUDIO – VS Code task definitions
+    //
+    // Run via:  Terminal → Run Task…
+    // Called automatically by launch.json via preLaunchTask.
+    //
+    // Task groups
+    // ───────────
+    //  compile:  TypeScript build tasks (called by F5)
+    //  npm:      Package management
+    //  pip:      Python dependency management (circuit drawer prerequisite)
+    //  python:   Environment validation
+    //  setup:    One-shot onboarding sequences
+    // ─────────────────────────────────────────────────────────────────────────
+    "version": "2.0.0",
+    "tasks": [
+
+        // ═════════════════════════════════════════════════════════════════════
+        // COMPILE TASKS
+        // ═════════════════════════════════════════════════════════════════════
+
+        // ── compile: tsc  (one-shot, called by F5) ────────────────────────────
+        {
+            "label": "compile: tsc",
+            "type": "shell",
+            "command": "npm run compile",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": ["$tsc"],
+            "detail": "Runs `tsc -p ./` — compiles frontend/src/**/*.ts → out/",
+            "presentation": {
+                "reveal": "silent",
+                "panel": "shared",
+                "close": true
+            }
+        },
+
+        // ── compile: watch (background)  (continuous rebuild on .ts save) ─────
+        {
+            "label": "compile: watch (background)",
+            "type": "shell",
+            "command": "npm run watch",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "problemMatcher": {
+                "owner": "typescript-watch",
+                "fileLocation": [
+                    "relative",
+                    "${workspaceFolder}"
+                ],
+                "pattern": {
+                    "regexp": "^([^\\s].*)\\((\\d+|\\d+,\\d+|\\d+,\\d+,\\d+,\\d+)\\):\\s+(error|warning|info)\\s+(TS\\d+)\\s*:\\s*(.*)$",
+                    "file": 1,
+                    "location": 2,
+                    "severity": 3,
+                    "code": 4,
+                    "message": 5
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": "^\\s*\\d{1,2}:\\d{2}:\\d{2}\\s(AM|PM) - Starting compilation",
+                    "endsPattern": "^\\s*\\d{1,2}:\\d{2}:\\d{2}\\s(AM|PM) - Watching for file changes"
+                }
+            },
+            "detail": "Runs `tsc -watch -p ./` — keep this running during active development",
+            "presentation": {
+                "reveal": "silent",
+                "panel": "dedicated",
+                "label": "TS Watch"
+            }
+        },
+
+        // ═════════════════════════════════════════════════════════════════════
+        // NPM TASKS
+        // ═════════════════════════════════════════════════════════════════════
+
+        // ── npm: install ──────────────────────────────────────────────────────
+        {
+            "label": "npm: install",
+            "type": "shell",
+            "command": "npm install",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Installs node_modules — run once after cloning or when package.json changes",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+
+        // ── npm: lint ─────────────────────────────────────────────────────────
+        {
+            "label": "npm: lint",
+            "type": "shell",
+            "command": "npm run lint",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": ["$eslint-stylish"],
+            "detail": "Runs ESLint over frontend/src",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+
+        // ═════════════════════════════════════════════════════════════════════
+        // PYTHON / PIP TASKS  (prerequisites for the Circuit Drawer)
+        // ═════════════════════════════════════════════════════════════════════
+
+        // ── pip: install qiskit ───────────────────────────────────────────────
+        {
+            "label": "pip: install qiskit",
+            "type": "shell",
+            // Use pip3 with --user so no sudo is needed on Linux.
+            "command": "pip3 install --user -r python/requirements.txt",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Installs Qiskit >= 0.43.0 required by python/circuit_extractor.py",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+
+        // ── python: verify environment ────────────────────────────────────────
+        // Run this to confirm that python3 + qiskit are reachable BEFORE
+        // pressing F5. If it fails, run "pip: install qiskit" first.
+        {
+            "label": "python: verify environment",
+            "type": "shell",
+            "command": "python3 -c \"import sys; import qiskit; from qiskit.qasm2 import dumps; print('Python', sys.version.split()[0], '| Qiskit', qiskit.__version__, '| circuit drawer ready ✓')\"",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Quick sanity-check: python3 reachable + qiskit importable. Exit code 0 = OK.",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+
+        // ── python: run extractor (manual test) ──────────────────────────────
+        // Pipe a minimal Bell-state circuit through circuit_extractor.py so
+        // you can see the JSON output it would send to the extension.
+        {
+            "label": "python: test extractor",
+            "type": "shell",
+            "command": "echo \"from qiskit import QuantumCircuit\\nqc = QuantumCircuit(2,2)\\nqc.h(0)\\nqc.cx(0,1)\\nqc.measure_all()\" | python3 python/circuit_extractor.py",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Pipes a Bell-circuit through circuit_extractor.py and prints the JSON result",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+
+        // ═════════════════════════════════════════════════════════════════════
+        // SETUP SEQUENCES  (run these on a fresh clone or in CI)
+        // ═════════════════════════════════════════════════════════════════════
+
+        // ── setup: install all dependencies ───────────────────────────────────
+        // Runs: npm install → pip install qiskit → tsc compile (in order)
+        {
+            "label": "setup: install all dependencies",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "npm: install",
+                "pip: install qiskit",
+                "compile: tsc"
+            ],
+            "problemMatcher": [],
+            "detail": "One-shot onboarding: npm install → pip install → compile. Run on a fresh clone.",
+            "group": "build",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        },
+
+        // ── setup: verify all prerequisites ──────────────────────────────────
+        // Confirms node, npm, python3, and qiskit are all reachable.
+        {
+            "label": "setup: verify all prerequisites",
+            "type": "shell",
+            "command": "echo '── Node:' && node --version && echo '── npm:' && npm --version && echo '── Python:' && python3 --version && echo '── Qiskit:' && python3 -c \"import qiskit; print(qiskit.__version__)\" && echo '' && echo '✓ All prerequisites satisfied'",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "detail": "Checks node, npm, python3 and qiskit versions. Fails fast if anything is missing.",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            }
+        }
+    ]
+}
