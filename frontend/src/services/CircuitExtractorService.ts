@@ -174,11 +174,19 @@ export class CircuitExtractorService {
                 parsed = undefined;
             }
 
+            // Missing or expired token (spec §12.2): keycloak-connect answers 403
+            // with a plain-text "Access denied"; treat 401 and 403 as signed out.
+            if (res.status === 401 || res.status === 403) {
+                return {
+                    kind: 'error',
+                    error: 'Your session has expired. Please sign in again.',
+                    code: CLIENT_ERROR_CODES.notAuthenticated,
+                    status: res.status,
+                };
+            }
             if (!res.ok) {
-                const code = (parsed && typeof parsed.code === 'string' && parsed.code)
-                    || (res.status === 401 ? CLIENT_ERROR_CODES.notAuthenticated : CLIENT_ERROR_CODES.httpError);
-                const error = (parsed && (parsed.error || parsed.message))
-                    || (res.status === 401 ? 'Your session has expired. Please sign in again.' : `Request failed (HTTP ${res.status}).`);
+                const code = (parsed && typeof parsed.code === 'string' && parsed.code) || CLIENT_ERROR_CODES.httpError;
+                const error = (parsed && (parsed.error || parsed.message)) || `Request failed (HTTP ${res.status}).`;
                 return { kind: 'error', error: String(error), code, status: res.status };
             }
             if (parsed === undefined) {
