@@ -53,6 +53,16 @@
           "type": "boolean",
           "default": false,
           "description": "Enable/disable anonymous usage telemetry (opt-in)."
+        },
+        "quantumStudio.circuitViewer.maxQubits": {
+          "type": "number",
+          "default": 25,
+          "description": "Circuits with more qubits than this show a placeholder in Canvas instead of auto-rendering the drawing."
+        },
+        "quantumStudio.circuitViewer.maxGates": {
+          "type": "number",
+          "default": 100,
+          "description": "Circuits with more gates than this show a placeholder in Canvas instead of auto-rendering the drawing."
         }
       }
     },
@@ -84,8 +94,23 @@
       {
         "command": "quantum-studio.resetProgress",
         "title": "Quantum Studio: Reset Progress"
+      },
+      {
+        "command": "quantum-studio.openSettings",
+        "title": "Open Settings",
+        "category": "Quantum Studio",
+        "icon": "$(settings-gear)"
       }
-    ]
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "quantum-studio.openSettings",
+          "when": "view == quantum-studio-sidebar",
+          "group": "navigation"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
@@ -106,6 +131,7 @@
     "typescript-eslint": "^8.54.0"
   },
   "dependencies": {
+    "@vscode/codicons": "0.0.36",
     "katex": "^0.16.45"
   }
 }

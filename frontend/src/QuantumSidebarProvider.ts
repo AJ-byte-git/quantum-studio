@@ -12,15 +12,24 @@ import { AIService } from './services/AIService';
 import { ProgressService } from './services/ProgressService';
 import { ChallengeService } from './services/ChallengeService';
 import { renderMarkdown } from './services/MarkdownRenderer';
-import { CircuitExtractorService } from './services/CircuitExtractorService';
-
-const QREG_REGEX = /(\w+)\s*=\s*QuantumRegister\((\d+)/g;
-const CIRC_REGEX = /(\w+)\s*=\s*QuantumCircuit\(([^)]*)\)/g;
+import { CircuitExtractorService, ANALYZE_OPS, AnalyzeOp } from './services/CircuitExtractorService';
+import { LiveCircuitController } from './services/LiveCircuitController';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
   private _view?: vscode.WebviewView;
   private _debounceTimer?: NodeJS.Timeout;
+
+  /** Backend client for /api/circuit/* (spec §12). */
+  private readonly _extractor = new CircuitExtractorService();
+  /** Live extract pipeline for Monitor + Canvas (spec §4). */
+  private readonly _live: LiveCircuitController;
+  /** In-flight Analyze requests, keyed by the webview's requestId. */
+  private readonly _analyzeRequests = new Map<string, AbortController>();
+  /** Last `activeFile` payload posted, to skip identical re-posts. */
+  private _lastActiveFileKey: string | undefined;
+  /** showSettings() arrived while the webview was hidden/unloaded; deliver once it is ready. */
+  private _pendingShowSettings = false;
 
   constructor(
     private readonly _extensionUri: vscode.Uri,
@@ -28,6 +37,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     private readonly _context: vscode.ExtensionContext
   ) {
     this.logger = ErrorLogger.getInstance();
+    this._live = new LiveCircuitController(
+      this._extractor,
+      msg => { this._view?.webview.postMessage(msg); },
+      doc => this._isLiveEligible(doc),
+    );
   }
   private logger: ErrorLogger;
 
@@ -53,13 +67,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this.updateDetection();
           // Push current auth status to freshly loaded webview
           this._sendAuthStatus();
-          // Trigger drawer extraction if there's already quantum code open
-          const editor = vscode.window.activeTextEditor;
-          const code = editor ? editor.document.getText() : '';
-          const domain = this.detectDomain(code);
-          if (domain && code.trim() && AuthService.getInstance().currentUser) {
-            this._runDrawerExtraction(code).catch(() => {});
-          }
+          // A (re)loaded webview has an empty circuit store: re-send the active
+          // file and force one extraction so it is not skipped as identical.
+          this._lastActiveFileKey = undefined;
+          this._postActiveFile();
+          this._runLiveNow({ force: true });
+          this._flushPendingShowSettings();
           break;
         }
         case 'openLesson': {
@@ -195,26 +208,21 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           }, 'chatMessage');
           break;
         }
-        case 'refreshCircuits': {
-          // Manual refresh — re-run extraction on the current editor code
-          const editor = vscode.window.activeTextEditor;
-          const code = editor ? editor.document.getText() : this._lastDrawerCode;
-          if (code.trim()) {
-            await this._runDrawerExtraction(code);
-          }
+        case 'extractRefresh': {
+          this._runLiveNow({ force: true });
           break;
         }
-        case 'renderCircuit': {
-          // On-demand render for a single large circuit
-          if (!this._lastDrawerCode.trim()) break;
-          const extractor = this._getDrawerExtractor();
-          const result = await extractor.extractCircuits(this._lastDrawerCode);
-          if (result.success) {
-            const circuit = result.circuits.find(c => c.name === data.circuitName);
-            if (circuit) {
-              this._view?.webview.postMessage({ type: 'drawerRenderSingle', data: circuit });
-            }
-          }
+        case 'extractCancel': {
+          this._live.cancel(Number(data.requestId));
+          break;
+        }
+        case 'analyzeRun': {
+          this._runAnalyze(data).catch(err => this.logger.log('analyzeRun failed', err));
+          break;
+        }
+        case 'analyzeCancel': {
+          // The pending _runAnalyze call posts analyzeCancelled once the fetch aborts.
+          this._analyzeRequests.get(String(data.requestId))?.abort();
           break;
         }
       }
@@ -223,6 +231,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {
         this.updateDetection();
+        this._runLiveNow();
+        this._flushPendingShowSettings();
       }
     });
 
@@ -231,61 +241,124 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // Circuit Drawer: watchers, refresh logic, render helpers
+  // Live circuit pipeline (Monitor + Canvas) and Analyze requests
   // ═══════════════════════════════════════════════════════════════════════════
 
-  /** Last code sent to the drawer so we can re-run on manual refresh. */
-  private _lastDrawerCode: string = '';
-
-  /** Lazy-initialised extractor — created once we have the extension context. */
-  private _drawerExtractor: CircuitExtractorService | null = null;
-
-  private _getDrawerExtractor(): CircuitExtractorService {
-    if (!this._drawerExtractor) {
-      this._drawerExtractor = new CircuitExtractorService(this._context);
-    }
-    return this._drawerExtractor;
+  /** Python file + quantum domain detected + signed in (handoff §6.3). */
+  private _isLiveEligible(doc: vscode.TextDocument): boolean {
+    return doc.languageId === 'python'
+      && !!this.detectDomain(doc.getText())
+      && !!AuthService.getInstance().currentUser;
   }
 
-  /**
-   * Calls the backend /api/circuit/extract endpoint via CircuitExtractorService
-   * and pushes the result to the webview as drawerCircuits / drawerDisabled.
-   */
-  public async _runDrawerExtraction(code: string, isStale = false): Promise<void> {
+  private _runLiveNow(opts: { force?: boolean } = {}): void {
+    const doc = vscode.window.activeTextEditor?.document;
+    if (doc) this._live.runNow(doc, opts);
+  }
+
+  /** Called from extension.ts for edits to the active document. */
+  public onDocumentChanged(doc: vscode.TextDocument): void {
+    this._postActiveFile();
+    this._live.schedule(doc);
+  }
+
+  /** Called from extension.ts when the active editor changes. */
+  public onActiveEditorChanged(editor: vscode.TextEditor | undefined): void {
+    this._postActiveFile(editor);
+    if (editor) this._live.runNow(editor.document);
+  }
+
+  /** Called from extension.ts on sign-in / sign-out. */
+  public onAuthChanged(signedIn: boolean): void {
+    if (signedIn) {
+      this._runLiveNow({ force: true });
+    } else {
+      this._live.reset();
+    }
+  }
+
+  /** Opens the Settings panel (title-bar gear, spec §2.4). */
+  public showSettings(): void {
+    if (this._view?.visible) {
+      this._view.webview.postMessage({ type: 'showSettings' });
+      return;
+    }
+    // A hidden webview view is unloaded; a message posted now would be lost.
+    this._pendingShowSettings = true;
+    if (this._view) {
+      this._view.show?.(true);
+    } else {
+      vscode.commands.executeCommand(`${QuantumSidebarProvider.viewType}.focus`);
+    }
+  }
+
+  private _flushPendingShowSettings(): void {
+    if (!this._pendingShowSettings || !this._view) return;
+    this._pendingShowSettings = false;
+    this._view.webview.postMessage({ type: 'showSettings' });
+  }
+
+  /** Posts `activeFile` for the given (default: active) editor, if it changed. */
+  private _postActiveFile(editor: vscode.TextEditor | undefined = vscode.window.activeTextEditor): void {
     if (!this._view) return;
+    const doc = editor?.document;
+    const text = doc ? doc.getText() : '';
+    const isQuantum = !!doc && doc.languageId === 'python' && !!this.detectDomain(text);
+    const framework = !isQuantum ? null
+      : /\b(from|import)\s+cirq\b/.test(text) && !/\b(from|import)\s+qiskit\b/.test(text) ? 'cirq' : 'qiskit';
+    const config = vscode.workspace.getConfiguration('quantumStudio.circuitViewer');
+    const payload = {
+      type: 'activeFile',
+      uri: doc ? doc.uri.toString() : null,
+      fileName: doc ? path.basename(doc.fileName) : null,
+      isQuantum,
+      framework,
+      config: {
+        maxQubits: config.get<number>('maxQubits') ?? 25,
+        maxGates: config.get<number>('maxGates') ?? 100,
+      },
+    };
+    const key = JSON.stringify(payload);
+    if (key === this._lastActiveFileKey) return;
+    this._lastActiveFileKey = key;
+    this._view.webview.postMessage(payload);
+  }
 
-    // Show the drawer section and spinner
-    this._view.webview.postMessage({ type: 'drawerShow' });
-    this._view.webview.postMessage({ type: 'drawerLoading', data: true });
+  /** Handles `analyzeRun` (handoff §6.4): runs on the active editor's current text. */
+  private async _runAnalyze(data: any): Promise<void> {
+    const requestId = String(data?.requestId ?? '');
+    const op = data?.op as AnalyzeOp;
+    const reply = (msg: Record<string, unknown>) => this._view?.webview.postMessage({ type: 'analyzeResult', requestId, op, ...msg });
 
-    this._lastDrawerCode = code;
-    const extractor = this._getDrawerExtractor();
-    const result = await extractor.extractCircuits(code);
-
-    this._view.webview.postMessage({ type: 'drawerLoading', data: false });
-
-    if (!result.success || result.circuits.length === 0) {
-      // If we have a previous render and extraction just failed, mark as stale
-      if (isStale) {
-        this._view.webview.postMessage({ type: 'drawerCircuits', data: { autoRender: [], manualRender: [], stale: true } });
-      } else {
-        this._view.webview.postMessage({
-          type: 'drawerDisabled',
-          reason: result.error || 'No circuits found. Make sure you are logged in and the backend is running.',
-        });
-      }
+    if (!ANALYZE_OPS.includes(op)) {
+      reply({ ok: false, error: `Unknown analysis operation "${String(op)}".`, code: 'VALIDATION_ERROR' });
+      return;
+    }
+    const doc = vscode.window.activeTextEditor?.document;
+    if (!doc || doc.uri.toString() !== data.uri) {
+      reply({ ok: false, error: 'The active file changed. Run the analysis again.', code: 'FILE_CHANGED' });
       return;
     }
 
-    const autoRender = extractor.getAutoRenderableCircuits(result.circuits);
-    const manualRender = extractor.getManualRenderCircuits(result.circuits);
-
-    this._view.webview.postMessage({
-      type: 'drawerCircuits',
-      data: { autoRender, manualRender, stale: false },
-    });
+    const controller = new AbortController();
+    this._analyzeRequests.get(requestId)?.abort();
+    this._analyzeRequests.set(requestId, controller);
+    try {
+      const params = (data.params && typeof data.params === 'object') ? data.params : {};
+      const res = await this._extractor.analyze(op, { ...params, code: doc.getText(), circuit: data.circuit }, controller.signal);
+      if (res.cancelled) {
+        this._view?.webview.postMessage({ type: 'analyzeCancelled', requestId, op });
+      } else if (res.success) {
+        reply({ ok: true, result: res.result, meta: res.meta });
+      } else {
+        reply({ ok: false, error: res.error || 'Analysis failed.', code: res.code });
+      }
+    } finally {
+      if (this._analyzeRequests.get(requestId) === controller) {
+        this._analyzeRequests.delete(requestId);
+      }
+    }
   }
-
 
   /** Sends current auth status to the webview. */
   private async _sendAuthStatus(forceRefresh = false): Promise<void> {
@@ -474,12 +547,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
       if (domain) {
         this._view.title = `${domain.display_name} Monitor`;
-        const analysis = this.analyzeCircuit(text, domain);
         payload.domainName = domain.display_name;
         payload.domainId = domain.domain_id;
-        payload.warnings = analysis.warnings;
-        payload.metrics = analysis.metrics;
-        payload.gateOperations = analysis.gateOperations;
       } else {
         this._view.title = 'Quantum Studio';
       }
@@ -534,16 +603,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         this.logger.log('Webview postMessage failed', err);
       });
 
-      // ─── Circuit Drawer (qiskit-runner) ───────────────────────────────────
-      // Fire extraction non-blocking whenever quantum code is detected and the
-      // user is logged in (CircuitExtractorService requires a valid JWT).
-      // We debounce naturally via _doUpdate's existing 150ms debounce timer.
-      if (domain && text.trim()) {
-        const auth = AuthService.getInstance();
-        if (auth.currentUser) {
-          this._runDrawerExtraction(text).catch(() => {});
-        }
-      }
+      // Keeps the webview's active file in sync (e.g. quantum detection flips
+      // while typing, or a domain is toggled). Extraction is owned by _live.
+      this._postActiveFile();
     } catch (err) {
       this.logger.log('Sidebar update error', err);
       this._view.webview.html = this._getErrorHtml(err);
@@ -568,94 +630,6 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  private analyzeCircuit(text: string, domain: DomainData): {
-    warnings: string[],
-    metrics: { circuits: number, gates: number, qubits: number, depth: number, tCount: number },
-    gateOperations: { name: string, qubits: number[], type: 'gate' | 'measure' | 'barrier' }[],
-    circuits?: { [name: string]: any }
-  } {
-    const warnings: string[] = [];
-    const circuitsRes: { [name: string]: any } = {};
-
-    if (domain.domain_id !== 'quantum') {
-      return { warnings, circuits: circuitsRes, metrics: { circuits: 0, gates: 0, qubits: 0, depth: 0, tCount: 0 }, gateOperations: [] };
-    }
-
-    try {
-      const interpreter = new QiskitInterpreter();
-      interpreter.run(text);
-      const parsedCircuits = interpreter.getCircuitsMap();
-
-      parsedCircuits.forEach((circ, id) => {
-        let gatesCount = 0;
-        let tCount = 0;
-        circ.gates.forEach((op: any) => {
-          if (op.type === 'gate') {
-            gatesCount++;
-            const nameLower = op.name.toLowerCase();
-            if (nameLower === 't' || nameLower === 'tdg') tCount++;
-          }
-        });
-
-        let depth = 0;
-        if (circ.qubits > 0) {
-          const wireDepths = new Array(circ.qubits).fill(0);
-          circ.gates.forEach((op: any) => {
-            let maxPrev = 0;
-            op.qubits.forEach((q: number) => {
-              if (q < wireDepths.length) maxPrev = Math.max(maxPrev, wireDepths[q]);
-            });
-            op.qubits.forEach((q: number) => {
-              if (q < wireDepths.length) wireDepths[q] = maxPrev + 1;
-            });
-          });
-          depth = Math.max(...wireDepths);
-        }
-
-        circuitsRes[circ.name] = {
-          name: circ.name,
-          qubits: circ.qubits,
-          gates: circ.gates,
-          metrics: {
-            gates: gatesCount,
-            qubits: circ.qubits,
-            depth: depth,
-            tCount: tCount
-          }
-        };
-      });
-    } catch (e) {
-      console.error('Error parsing circuits:', e);
-    }
-
-    const circuitNames = Object.keys(circuitsRes);
-    let activeName = circuitNames[circuitNames.length - 1] || '';
-    if (circuitsRes['dj']) {
-      activeName = 'dj';
-    }
-
-    const activeCirc = circuitsRes[activeName];
-    const metrics = {
-      circuits: circuitNames.length,
-      gates: activeCirc ? activeCirc.metrics.gates : 0,
-      qubits: activeCirc ? activeCirc.metrics.qubits : 0,
-      depth: activeCirc ? activeCirc.metrics.depth : 0,
-      tCount: activeCirc ? activeCirc.metrics.tCount : 0
-    };
-    const gateOperations = activeCirc ? activeCirc.gates : [];
-
-    if (metrics.depth > 50) {
-      warnings.push("Circuit depth exceeds 50. Simulation may be slow.");
-    }
-
-    return {
-      warnings,
-      circuits: circuitsRes,
-      metrics,
-      gateOperations
-    };
-  }
-
   public showDocumentation(id: string, type: 'gate' | 'lesson') {
     if (this._view) {
       this._view.show?.(true);
@@ -668,20 +642,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       vscode.Uri.joinPath(this._extensionUri, 'node_modules', 'katex', 'dist', 'katex.min.css')
     );
 
-    // Circuit drawer assets
-    const circuitCssUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', 'circuit-viewer.css')
-    );
-    const circuitViewerJsUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', 'circuit-viewer.js')
-    );
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="${katexCssUri}">
-    <link rel="stylesheet" href="${circuitCssUri}">
     <style>
         :root {
             --bg: var(--vscode-sideBar-background);
@@ -850,60 +816,6 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     <div class="content">
         <div id="monitor-view" class="view active">
             <div id="detection-msg" class="info-msg">Scanning for quantum code...</div>
-            <div id="metrics-card" style="display:none">
-                <div class="card">
-                    <h2>Live Dashboard</h2>
-                    <div class="dashboard">
-                        <div class="metric"><span id="m-circuits" class="metric-val">0</span><span class="metric-lbl">Circuits</span></div>
-                        <div class="metric"><span id="m-gates" class="metric-val">0</span><span class="metric-lbl">Gates</span></div>
-                        <div class="metric"><span id="m-qubits" class="metric-val">0</span><span class="metric-lbl">Qubits</span></div>
-                    </div>
-                </div>
-                
-                <div id="circuit-section" style="display:none;margin-top:12px">
-                    <div class="card">
-                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-                            <h2>Circuit Diagram</h2>
-                            <button onclick="copyCircuit()" class="mini-btn">Copy SVG</button>
-                        </div>
-                        <div id="circuit-selector-container" style="display:none;margin-bottom:10px">
-                            <label style="font-size:0.75em;opacity:0.7;display:block;margin-bottom:4px">Select Circuit:</label>
-                            <select id="circuit-select" onchange="onCircuitSelected(this.value)" style="width:100%;background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:6px;font-size:0.85em;outline:none"></select>
-                        </div>
-                        <div id="circuit-container" style="overflow-x:auto;padding-bottom:10px;background:rgba(0,0,0,0.2);border-radius:6px;min-height:60px"></div>
-                        <div style="display:flex;gap:12px;margin-top:10px;font-size:0.75em;opacity:0.8">
-                            <span>Depth: <b id="m-depth">0</b></span>
-                            <span>T-gates: <b id="m-tcount">0</b></span>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="warnings-list"></div>
-
-                <!-- ── CIRCUIT DRAWER (qiskit-runner / qc.draw text) ── -->
-                <div id="drawer-section" style="display:none">
-                    <div class="card" style="margin-top:12px">
-                        <div class="drawer-header">
-                            <h2 style="margin:0;font-size:0.85em;text-transform:uppercase;letter-spacing:0.8px;opacity:0.5">Qiskit Drawer</h2>
-                            <button id="drawer-refresh-btn" class="drawer-refresh-btn">↻ Refresh</button>
-                        </div>
-                        <div id="drawer-loading" style="display:none">
-                            <div class="drawer-spinner"></div> Extracting circuits…
-                        </div>
-                        <div id="drawer-stale" style="display:none">⚠ Showing last valid circuits</div>
-                        <div id="drawer-empty" style="display:none">
-                            <span class="drawer-empty-icon">〰</span>
-                            <span class="drawer-empty-title">No circuits found</span>
-                            <span class="drawer-empty-hint">Write a Qiskit circuit to see it here.</span>
-                        </div>
-                        <div id="drawer-list"></div>
-                    </div>
-                </div>
-
-            </div>
-
-
-
         </div>
 
         <div id="learn-view" class="view">
@@ -1359,73 +1271,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 document.getElementById('detection-msg').innerText = 'JS Error in updateUI: ' + e.message + ' ' + e.stack;
             }
         }
-        window.allCircuits = {};
-        function onCircuitSelected(name) {
-            updateActiveCircuit(name);
-        }
-        function updateActiveCircuit(name) {
-            const circ = window.allCircuits[name];
-            if (!circ) return;
-            document.getElementById('m-gates').innerText = circ.metrics.gates || 0;
-            document.getElementById('m-qubits').innerText = circ.metrics.qubits || 0;
-            document.getElementById('m-depth').innerText = circ.metrics.depth || 0;
-            document.getElementById('m-tcount').innerText = circ.metrics.tCount || 0;
-            document.getElementById('m-circuits').innerText = Object.keys(window.allCircuits).length;
-            if (circ.gates && circ.gates.length > 0) {
-                document.getElementById('circuit-section').style.display = 'block';
-                renderCircuit(circ.gates, circ.qubits);
-            } else {
-                document.getElementById('circuit-section').style.display = 'none';
-            }
-        }
         function _updateUI_impl(msg) {
             window.isQuantum = msg.isQuantum;
             const detMsg = document.getElementById('detection-msg');
-            const metCard = document.getElementById('metrics-card');
-            
-            if (msg.isQuantum) {
-                detMsg.innerText = msg.domainName + ' detected.';
-                metCard.style.display = 'block';
-                
-                window.allCircuits = msg.circuits || {};
-                const selectorContainer = document.getElementById('circuit-selector-container');
-                const selector = document.getElementById('circuit-select');
-                const names = Object.keys(window.allCircuits);
-                
-                if (names.length > 1) {
-                    selector.innerHTML = names.map(name => \`<option value="\${name}">\${name}</option>\`).join('');
-                    let defaultSel = names[names.length - 1];
-                    if (window.allCircuits['dj']) {
-                        defaultSel = 'dj';
-                    }
-                    selector.value = defaultSel;
-                    selectorContainer.style.display = 'block';
-                    updateActiveCircuit(defaultSel);
-                } else {
-                    selectorContainer.style.display = 'none';
-                    document.getElementById('m-circuits').innerText = msg.metrics.circuits || 0;
-                    document.getElementById('m-gates').innerText = msg.metrics.gates || 0;
-                    document.getElementById('m-qubits').innerText = msg.metrics.qubits || 0;
-                    document.getElementById('m-depth').innerText = msg.metrics.depth || 0;
-                    document.getElementById('m-tcount').innerText = msg.metrics.tCount || 0;
-                    
-                    if (msg.gateOperations && msg.gateOperations.length > 0) {
-                        document.getElementById('circuit-section').style.display = 'block';
-                        renderCircuit(msg.gateOperations, msg.metrics.qubits);
-                    } else {
-                        document.getElementById('circuit-section').style.display = 'none';
-                    }
-                }
-                
-                const wList = document.getElementById('warnings-list');
-                wList.innerHTML = (msg.warnings || []).map(w => \`<div class="warning-item">⚠️ \${w}</div>\`).join('');
-            } else {
-                detMsg.innerText = 'Open a Python file with quantum code to enable monitoring.';
-                metCard.style.display = 'none';
-                document.getElementById('circuit-section').style.display = 'none';
-                document.getElementById('circuit-selector-container').style.display = 'none';
-                document.getElementById('warnings-list').innerHTML = '';
-            }
+            detMsg.innerText = msg.isQuantum
+                ? msg.domainName + ' detected.'
+                : 'Open a Python file with quantum code to enable monitoring.';
 
             // Always populate Learn tab content, even without a Python file open
             if (msg.curriculum) {
@@ -1649,169 +1500,6 @@ function showDetail(msg) {
   }
 }
 
-function renderCircuit(ops, numQubits) {
-  const container = document.getElementById('circuit-container');
-  if (numQubits === 0 || !ops || ops.length === 0) { container.innerHTML = ''; return; }
-
-  // ── Gate Scheduling: pack independent operations into shared time columns ──
-  const columns = []; // each column is an array of ops that can execute in parallel
-  const qubitNextFree = new Array(numQubits).fill(0); // earliest free column for each qubit
-
-  ops.forEach(op => {
-    // Find the earliest column where ALL target qubits are free
-    let earliest = 0;
-    const involvedQubits = op.qubits.length > 0 ? op.qubits : [];
-    involvedQubits.forEach(q => {
-      if (q < numQubits && qubitNextFree[q] > earliest) earliest = qubitNextFree[q];
-    });
-
-    // For multi-qubit gates, also block the range in between
-    let minQ = Math.min(...involvedQubits);
-    let maxQ = Math.max(...involvedQubits);
-    if (involvedQubits.length > 1) {
-      for (let q = minQ; q <= maxQ; q++) {
-        if (qubitNextFree[q] > earliest) earliest = qubitNextFree[q];
-      }
-    }
-
-    // Place op in the column
-    if (!columns[earliest]) columns[earliest] = [];
-    columns[earliest].push(op);
-
-    // Mark qubits as occupied past this column
-    const nextCol = earliest + 1;
-    involvedQubits.forEach(q => { if (q < numQubits) qubitNextFree[q] = nextCol; });
-    if (involvedQubits.length > 1) {
-      for (let q = minQ; q <= maxQ; q++) { qubitNextFree[q] = nextCol; }
-    }
-  });
-
-  // ── SVG Dimensions ──
-  const colWidth = 52;
-  const wireSpacing = 44;
-  const padL = 35; // left padding (for qubit labels)
-  const padR = 15;
-  const padTB = 20;
-  const totalW = padL + (columns.length * colWidth) + padR;
-  const totalH = (numQubits * wireSpacing) + (padTB * 2);
-
-  let svg = \`<svg width="\${totalW}" height="\${totalH}" xmlns="http://www.w3.org/2000/svg" style="font-family:monospace">\`;
-
-    // ── Qubit wires ──
-    for (let i = 0; i < numQubits; i++) {
-        const y = padTB + (i * wireSpacing) + (wireSpacing / 2);
-        svg += \`<line x1="\${padL}" y1="\${y}" x2="\${totalW - padR}" y2="\${y}" stroke="var(--fg)" stroke-width="1" opacity="0.25"/>\`;
-        svg += \`<text x="\${padL - 8}" y="\${y + 4}" fill="var(--fg)" font-size="10" text-anchor="end" opacity="0.55">q\${i}</text>\`;
-    }
-
-    // ── Helper: y-center for a qubit index ──
-    function qy(q) { return padTB + (q * wireSpacing) + (wireSpacing / 2); }
-
-    // ── Render each column ──
-    columns.forEach((colOps, colIdx) => {
-        const cx = padL + (colIdx * colWidth) + (colWidth / 2);
-
-        colOps.forEach(op => {
-            const nameLower = (op.name || '').toLowerCase();
-            const opType = op.type || 'gate';
-
-            // ── BARRIER ──
-            if (opType === 'barrier') {
-                const qs = op.qubits.length > 0 ? op.qubits : Array.from({length: numQubits}, (_, i) => i);
-                const yMin = qy(Math.min(...qs)) - 16;
-                const yMax = qy(Math.max(...qs)) + 16;
-                svg += \`<line x1="\${cx}" y1="\${yMin}" x2="\${cx}" y2="\${yMax}" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="4,3" opacity="0.5"/>\`;
-                return;
-            }
-
-            // ── MEASURE ──
-            if (opType === 'measure') {
-                op.qubits.forEach(q => {
-                    const y = qy(q);
-                    // Meter box
-                    svg += \`<rect x="\${cx - 15}" y="\${y - 15}" width="30" height="30" fill="var(--card-bg)" stroke="var(--fg)" stroke-width="1.2" rx="3"/>\`;
-                    // Arc
-                    svg += \`<path d="M\${cx - 8} \${y + 5} A 10 10 0 0 1 \${cx + 8} \${y + 5}" fill="none" stroke="var(--fg)" stroke-width="1.2"/>\`;
-                    // Arrow
-                    svg += \`<line x1="\${cx}" y1="\${y + 5}" x2="\${cx + 6}" y2="\${y - 8}" stroke="var(--fg)" stroke-width="1.2"/>\`;
-                    // M label
-                    svg += \`<text x="\${cx}" y="\${y + 13}" fill="var(--fg)" font-size="7" text-anchor="middle" opacity="0.5">M</text>\`;
-                });
-                return;
-            }
-
-            // ── MULTI-QUBIT GATES: CX, CZ, SWAP ──
-            if (op.qubits.length > 1) {
-                const sortedQs = [...op.qubits].sort((a, b) => a - b);
-                const yMin = qy(sortedQs[0]);
-                const yMax = qy(sortedQs[sortedQs.length - 1]);
-
-                // Vertical connecting line (drawn behind)
-                svg += \`<line x1="\${cx}" y1="\${yMin}" x2="\${cx}" y2="\${yMax}" stroke="var(--accent)" stroke-width="2"/>\`;
-
-                if (nameLower === 'cx' || nameLower === 'cnot') {
-                    // Control qubit: filled dot
-                    const yCtrl = qy(op.qubits[0]);
-                    svg += \`<circle cx="\${cx}" cy="\${yCtrl}" r="5" fill="var(--accent)"/>\`;
-                    // Target qubit: ⊕ circle
-                    const yTgt = qy(op.qubits[1]);
-                    svg += \`<circle cx="\${cx}" cy="\${yTgt}" r="10" fill="none" stroke="var(--accent)" stroke-width="2"/>\`;
-                    svg += \`<line x1="\${cx - 10}" y1="\${yTgt}" x2="\${cx + 10}" y2="\${yTgt}" stroke="var(--accent)" stroke-width="1.5"/>\`;
-                    svg += \`<line x1="\${cx}" y1="\${yTgt - 10}" x2="\${cx}" y2="\${yTgt + 10}" stroke="var(--accent)" stroke-width="1.5"/>\`;
-                } else if (nameLower === 'cz') {
-                    // Both qubits: control dots
-                    op.qubits.forEach(q => {
-                        svg += \`<circle cx="\${cx}" cy="\${qy(q)}" r="5" fill="var(--accent)"/>\`;
-                    });
-                } else if (nameLower === 'swap') {
-                    // Both qubits: × symbols
-                    op.qubits.forEach(q => {
-                        const y = qy(q);
-                        svg += \`<line x1="\${cx - 6}" y1="\${y - 6}" x2="\${cx + 6}" y2="\${y + 6}" stroke="var(--accent)" stroke-width="2"/>\`;
-                        svg += \`<line x1="\${cx + 6}" y1="\${y - 6}" x2="\${cx - 6}" y2="\${y + 6}" stroke="var(--accent)" stroke-width="2"/>\`;
-                    });
-                } else {
-                    // Generic multi-qubit gate: boxes on each qubit
-                    op.qubits.forEach(q => {
-                        const y = qy(q);
-                        svg += \`<rect x="\${cx - 16}" y="\${y - 14}" width="32" height="28" fill="var(--accent)" rx="4"/>\`;
-                        svg += \`<text x="\${cx}" y="\${y + 4}" fill="#fff" font-size="10" font-weight="bold" text-anchor="middle">\${op.name}</text>\`;
-                    });
-                }
-                return;
-            }
-
-            // ── SINGLE-QUBIT GATE ──
-            const y = qy(op.qubits[0]);
-            const label = op.name.length <= 3 ? op.name : op.name.substring(0, 3);
-            const boxW = Math.max(28, label.length * 8 + 8);
-            svg += \`<rect x="\${cx - boxW/2}" y="\${y - 14}" width="\${boxW}" height="28" fill="var(--accent)" rx="4"/>\`;
-            svg += \`<text x="\${cx}" y="\${y + 4}" fill="#fff" font-size="\${label.length > 2 ? 9 : 11}" font-weight="bold" text-anchor="middle">\${label}</text>\`;
-        });
-    });
-
-    svg += '</svg>';
-    container.innerHTML = svg;
-    window.currentCircuitSvg = svg;
-}
-
-function copyCircuit() {
-    if (window.currentCircuitSvg) {
-        const text = window.currentCircuitSvg;
-        const temp = document.createElement('textarea');
-        document.body.appendChild(temp);
-        temp.value = text;
-        temp.select();
-        document.execCommand('copy');
-        document.body.removeChild(temp);
-        // Visual feedback
-        const btn = document.querySelector('.mini-btn');
-        const old = btn.innerText;
-        btn.innerText = 'Copied!';
-        setTimeout(() => btn.innerText = old, 1500);
-    }
-}
-
 function copyCode(btn) {
     const container = btn.closest('.code-container');
     const code = container.querySelector('code');
@@ -1849,498 +1537,13 @@ if (chatInput) {
 
 vscode.postMessage({ type: 'ready' });
 </script>
-  <script src="${circuitViewerJsUri}"></script>
   </body>
   </html>`;
   }
 
   public dispose(): void {
+    this._live.dispose();
+    this._analyzeRequests.forEach(c => c.abort());
+    this._analyzeRequests.clear();
   }
 }
-
-class QiskitInterpreter {
-  private env = new Map<string, any>();
-  private functions = new Map<string, { params: string[], bodyLines: string[] }>();
-  private circuits = new Map<string, { name: string, qubits: number, gates: any[] }>();
-  private scopePrefix = "";
-  private nextRegisterOffset = 0;
-
-  public run(code: string) {
-    const lines = code.split(/\r?\n/);
-    let i = 0;
-    while (i < lines.length) {
-      let line = lines[i];
-      let trimmed = line.trim();
-
-      if (!trimmed || trimmed.startsWith('#')) {
-        i++;
-        continue;
-      }
-
-      if (trimmed.startsWith('def ')) {
-        const defMatch = /^def\s+(\w+)\(([^)]*)\)\s*:/.exec(trimmed);
-        if (defMatch) {
-          const funcName = defMatch[1];
-          const params = defMatch[2].split(',').map(s => s.trim()).filter(s => s);
-          const bodyLines: string[] = [];
-
-          let j = i + 1;
-          while (j < lines.length) {
-            const nextLine = lines[j];
-            const nextTrimmed = nextLine.trim();
-            if (!nextTrimmed) {
-              j++;
-              continue;
-            }
-            const matchIndent = /^\s*/.exec(nextLine);
-            const curIndent = matchIndent ? matchIndent[0].length : 0;
-            if (curIndent === 0) {
-              break;
-            }
-            bodyLines.push(nextLine);
-            j++;
-          }
-          this.functions.set(funcName, { params, bodyLines });
-          i = j;
-          continue;
-        }
-      }
-
-      if (trimmed.startsWith('for ')) {
-        const loopMatch = /^for\s+(\w+)\s+in\s+([^:]+):/.exec(trimmed);
-        if (loopMatch) {
-          const loopVar = loopMatch[1];
-          const iterableExpr = loopMatch[2].trim();
-
-          const bodyLines: string[] = [];
-          let j = i + 1;
-          while (j < lines.length) {
-            const nextLine = lines[j];
-            const nextTrimmed = nextLine.trim();
-            if (!nextTrimmed) {
-              j++;
-              continue;
-            }
-            const matchIndent = /^\s*/.exec(nextLine);
-            const curIndent = matchIndent ? matchIndent[0].length : 0;
-            if (curIndent === 0) break;
-            bodyLines.push(nextLine);
-            j++;
-          }
-
-          const iterableVal = this.evalExpr(iterableExpr);
-          if (Array.isArray(iterableVal)) {
-            for (const val of iterableVal) {
-              const subEnv = new Map(this.env);
-              subEnv.set(loopVar, val);
-              const subInterpreter = new QiskitInterpreter();
-              subInterpreter.env = subEnv;
-              subInterpreter.functions = this.functions;
-              subInterpreter.circuits = this.circuits;
-              subInterpreter.scopePrefix = this.scopePrefix;
-              subInterpreter.nextRegisterOffset = this.nextRegisterOffset;
-
-              subInterpreter.runLines(bodyLines);
-              this.nextRegisterOffset = subInterpreter.nextRegisterOffset;
-            }
-          }
-          i = j;
-          continue;
-        }
-      }
-
-      this.executeLine(trimmed);
-      i++;
-    }
-  }
-
-  private runLines(lines: string[]) {
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) {
-        i++;
-        continue;
-      }
-      if (trimmed.startsWith('for ')) {
-        const loopMatch = /^for\s+(\w+)\s+in\s+([^:]+):/.exec(trimmed);
-        if (loopMatch) {
-          const loopVar = loopMatch[1];
-          const iterableExpr = loopMatch[2].trim();
-          const bodyLines: string[] = [];
-          let j = i + 1;
-          while (j < lines.length) {
-            const nextLine = lines[j];
-            const nextTrimmed = nextLine.trim();
-            if (!nextTrimmed) {
-              j++;
-              continue;
-            }
-            const matchIndent = /^\s*/.exec(nextLine);
-            const curIndent = matchIndent ? matchIndent[0].length : 0;
-            if (curIndent <= (line.length - trimmed.length)) break;
-            bodyLines.push(nextLine);
-            j++;
-          }
-          const iterableVal = this.evalExpr(iterableExpr);
-          if (Array.isArray(iterableVal)) {
-            for (const val of iterableVal) {
-              const subEnv = new Map(this.env);
-              subEnv.set(loopVar, val);
-              const subInterpreter = new QiskitInterpreter();
-              subInterpreter.env = subEnv;
-              subInterpreter.functions = this.functions;
-              subInterpreter.circuits = this.circuits;
-              subInterpreter.scopePrefix = this.scopePrefix;
-              subInterpreter.nextRegisterOffset = this.nextRegisterOffset;
-              subInterpreter.runLines(bodyLines);
-              this.nextRegisterOffset = subInterpreter.nextRegisterOffset;
-            }
-          }
-          i = j;
-          continue;
-        }
-      }
-      this.executeLine(trimmed);
-      i++;
-    }
-  }
-
-  private executeLine(line: string) {
-    if (line.includes('=')) {
-      const eqIdx = line.indexOf('=');
-      const left = line.substring(0, eqIdx).trim();
-      const right = line.substring(eqIdx + 1).trim();
-
-      if (left.includes('.')) {
-        const dotIdx = left.indexOf('.');
-        const objName = left.substring(0, dotIdx).trim();
-        const propName = left.substring(dotIdx + 1).trim();
-        const obj = this.env.get(objName);
-        if (obj) {
-          obj[propName] = this.evalExpr(right);
-        }
-        return;
-      }
-
-      if (right.startsWith('QuantumRegister(')) {
-        const regMatch = /^QuantumRegister\((\d+)/.exec(right);
-        if (regMatch) {
-          const size = parseInt(regMatch[1]);
-          const offset = this.nextRegisterOffset;
-          this.nextRegisterOffset += size;
-          this.env.set(left, { type: 'register', size: size, offset: offset });
-          return;
-        }
-      }
-
-      if (right.startsWith('ClassicalRegister(')) {
-        const regMatch = /^ClassicalRegister\((\d+)/.exec(right);
-        if (regMatch) {
-          const size = parseInt(regMatch[1]);
-          this.env.set(left, { type: 'cregister', size: size });
-          return;
-        }
-      }
-
-      if (right.startsWith('QuantumCircuit(')) {
-        const argsMatch = /^QuantumCircuit\(([^)]*)\)/.exec(right);
-        if (argsMatch) {
-          const args = argsMatch[1].split(',').map(s => s.trim()).filter(s => s);
-          let totalQubits = 0;
-          this.nextRegisterOffset = 0;
-
-          const circuitId = this.scopePrefix ? `${this.scopePrefix}${left}` : left;
-          let displayName = this.scopePrefix ? `${left} (in ${this.scopePrefix.slice(0, -1)})` : left;
-
-          for (const arg of args) {
-            if (arg.includes('name=')) {
-              const nameMatch = /name\s*=\s*(["'])(.*?)\1/.exec(arg);
-              if (nameMatch) {
-                displayName = nameMatch[2];
-              }
-            } else {
-              const val = this.evalExpr(arg);
-              if (typeof val === 'number') {
-                totalQubits += val;
-              } else if (val && val.type === 'register') {
-                totalQubits += val.size;
-              }
-            }
-          }
-
-          this.circuits.set(circuitId, {
-            name: displayName,
-            qubits: totalQubits || 1,
-            gates: []
-          });
-          this.env.set(left, { type: 'circuit', id: circuitId });
-          return;
-        }
-      }
-
-      const val = this.evalExpr(right);
-      this.env.set(left, val);
-      return;
-    }
-
-    const methodMatch = /^(\w+)\.(\w+)\(([^)]*)\)$/.exec(line);
-    if (methodMatch) {
-      const varName = methodMatch[1];
-      const methodName = methodMatch[2];
-      const argsStr = methodMatch[3];
-
-      const varVal = this.env.get(varName);
-      if (varVal && varVal.type === 'circuit') {
-        const circ = this.circuits.get(varVal.id);
-        if (circ) {
-          this.applyGateToCircuit(circ, methodName, argsStr);
-        }
-      }
-    }
-  }
-
-  private applyGateToCircuit(circ: any, methodName: string, argsStr: string) {
-    const methodNameLower = methodName.toLowerCase();
-    if (['draw', 'print'].includes(methodNameLower)) return;
-
-    if (methodNameLower === 'to_gate' || methodNameLower === 'to_instruction') {
-      return;
-    }
-
-    const args = argsStr.split(',').map(s => s.trim()).filter(s => s);
-    const resolvedQubits: number[] = [];
-
-    if (methodNameLower === 'append' || methodNameLower === 'compose') {
-      const gateExpr = args[0];
-      const qubitsExpr = args[1];
-      const gateVal = this.evalExpr(gateExpr);
-      const qubitsVal = this.evalExpr(qubitsExpr);
-
-      let gateName = "Custom Gate";
-      let subGates: any[] = [];
-      if (gateVal && gateVal.type === 'gate') {
-        gateName = gateVal.name;
-        subGates = gateVal.gates || [];
-      } else if (typeof gateExpr === 'string') {
-        gateName = gateExpr.replace(/['"]/g, '');
-      } else if (gateVal && typeof gateVal === 'object' && gateVal.name) {
-        gateName = gateVal.name;
-      }
-
-      let targetQubits: number[] = [];
-      if (Array.isArray(qubitsVal)) {
-        targetQubits = qubitsVal.filter(x => typeof x === 'number');
-      } else if (typeof qubitsVal === 'number') {
-        targetQubits = [qubitsVal];
-      } else if (qubitsVal && qubitsVal.type === 'register') {
-        for (let idx = 0; idx < qubitsVal.size; idx++) {
-          targetQubits.push(qubitsVal.offset + idx);
-        }
-      }
-
-      circ.gates.push({
-        name: gateName,
-        qubits: targetQubits,
-        type: 'gate',
-        subGates: subGates
-      });
-      return;
-    }
-
-    args.forEach(arg => {
-      const val = this.evalExpr(arg);
-      if (typeof val === 'number') {
-        resolvedQubits.push(val);
-      } else if (val && val.type === 'register') {
-        for (let idx = 0; idx < val.size; idx++) {
-          resolvedQubits.push(val.offset + idx);
-        }
-      } else if (Array.isArray(val)) {
-        val.forEach(x => {
-          if (typeof x === 'number') resolvedQubits.push(x);
-        });
-      }
-    });
-
-    let opType: 'gate' | 'measure' | 'barrier' = 'gate';
-    if (methodNameLower === 'measure') {
-      opType = 'measure';
-      if (resolvedQubits.length === 0) {
-        for (let i = 0; i < circ.qubits; i++) resolvedQubits.push(i);
-      }
-    } else if (methodNameLower === 'barrier') {
-      opType = 'barrier';
-      if (resolvedQubits.length === 0) {
-        for (let i = 0; i < circ.qubits; i++) resolvedQubits.push(i);
-      }
-    }
-
-    const singleQubitGates = ['h', 'x', 'y', 'z', 't', 's', 'tdg', 'sdg', 'id'];
-    if (singleQubitGates.includes(methodNameLower) && resolvedQubits.length > 1) {
-      resolvedQubits.forEach(q => {
-        circ.gates.push({
-          name: methodName,
-          qubits: [q],
-          type: opType
-        });
-      });
-      return;
-    }
-
-    circ.gates.push({
-      name: methodName,
-      qubits: resolvedQubits,
-      type: opType
-    });
-  }
-
-  private evalExpr(expr: string): any {
-    expr = expr.trim();
-    if (!expr) return undefined;
-
-    if (/^\d+$/.test(expr)) {
-      return parseInt(expr);
-    }
-
-    const regIndexMatch = /^(\w+)\[([^\]]+)\]$/.exec(expr);
-    if (regIndexMatch) {
-      const regName = regIndexMatch[1];
-      const indexExpr = regIndexMatch[2];
-      const idx = this.evalExpr(indexExpr);
-      const reg = this.env.get(regName);
-      if (reg && reg.type === 'register') {
-        const offset = reg.offset || 0;
-        return offset + idx;
-      }
-      if (typeof idx === 'number') {
-        return idx;
-      }
-    }
-
-    if (expr.startsWith('[') && expr.endsWith(']')) {
-      const inner = expr.substring(1, expr.length - 1);
-      return inner.split(',').map(s => this.evalExpr(s));
-    }
-
-    if (expr.startsWith('range(')) {
-      const match = /^range\(([^)]*)\)$/.exec(expr);
-      if (match) {
-        const args = match[1].split(',').map(s => s.trim());
-        if (args.length === 1) {
-          const limit = this.evalExpr(args[0]);
-          if (typeof limit === 'number') {
-            const arr = [];
-            for (let i = 0; i < limit; i++) arr.push(i);
-            return arr;
-          }
-        } else if (args.length === 2) {
-          const start = this.evalExpr(args[0]);
-          const end = this.evalExpr(args[1]);
-          if (typeof start === 'number' && typeof end === 'number') {
-            const arr = [];
-            for (let i = start; i < end; i++) arr.push(i);
-            return arr;
-          }
-        }
-      }
-    }
-
-    if (expr.includes('+')) {
-      const parts = expr.split('+');
-      let sum = 0;
-      for (const p of parts) {
-        const val = this.evalExpr(p);
-        if (typeof val === 'number') sum += val;
-      }
-      return sum;
-    }
-    if (expr.includes('-')) {
-      const parts = expr.split('-');
-      let diff = this.evalExpr(parts[0]);
-      if (typeof diff === 'number') {
-        for (let i = 1; i < parts.length; i++) {
-          const val = this.evalExpr(parts[i]);
-          if (typeof val === 'number') diff -= val;
-        }
-        return diff;
-      }
-    }
-
-    if (this.env.has(expr)) {
-      return this.env.get(expr);
-    }
-
-    const funcMatch = /^(\w+)\(([^)]*)\)$/.exec(expr);
-    if (funcMatch) {
-      const funcName = funcMatch[1];
-      const argsStr = funcMatch[2];
-      const func = this.functions.get(funcName);
-      if (func) {
-        const args = argsStr.split(',').map(s => s.trim()).filter(s => s).map(s => this.evalExpr(s));
-
-        const subEnv = new Map<string, any>();
-        func.params.forEach((param, idx) => {
-          subEnv.set(param, args[idx]);
-        });
-
-        const subInterpreter = new QiskitInterpreter();
-        subInterpreter.env = subEnv;
-        subInterpreter.functions = this.functions;
-        subInterpreter.circuits = this.circuits;
-        subInterpreter.scopePrefix = this.scopePrefix ? `${this.scopePrefix}${funcName}.` : `${funcName}.`;
-        subInterpreter.nextRegisterOffset = 0;
-
-        let retVal: any = undefined;
-        for (let idx = 0; idx < func.bodyLines.length; idx++) {
-          const line = func.bodyLines[idx].trim();
-          if (line.startsWith('return ')) {
-            const retExpr = line.substring(7).trim();
-            retVal = subInterpreter.evalExpr(retExpr);
-            break;
-          }
-          subInterpreter.executeLine(line);
-        }
-
-        if (retVal && retVal.type === 'circuit') {
-          const c = this.circuits.get(retVal.id);
-          return {
-            type: 'gate',
-            name: retVal.name || funcName,
-            gates: c ? c.gates : []
-          };
-        }
-        return retVal;
-      }
-    }
-
-    const methodMatch = /^(\w+)\.(\w+)\(([^)]*)\)$/.exec(expr);
-    if (methodMatch) {
-      const varName = methodMatch[1];
-      const methodName = methodMatch[2];
-      const varVal = this.env.get(varName);
-      if (varVal && varVal.type === 'circuit') {
-        const c = this.circuits.get(varVal.id);
-        if (methodName === 'to_gate' || methodName === 'to_instruction') {
-          return {
-            type: 'gate',
-            name: varVal.id,
-            gates: c ? c.gates : []
-          };
-        }
-      }
-    }
-
-    if ((expr.startsWith('"') && expr.endsWith('"')) || (expr.startsWith("'") && expr.endsWith("'"))) {
-      return expr.substring(1, expr.length - 1);
-    }
-
-    return expr;
-  }
-
-  public getCircuitsMap() {
-    return this.circuits;
-  }
-}
-
