@@ -2,7 +2,7 @@
 
 ## 📋 Overview
 
-This document describes the architecture of the QUANTUM STUDIO VS Code extension frontend, focusing on:
+This document describes the architecture of the QUANTUM STUDIO VS Code extension frontend:
 
 - Extension activation and lifecycle
 - Component hierarchy and data flow
@@ -11,50 +11,44 @@ This document describes the architecture of the QUANTUM STUDIO VS Code extension
 - State management
 - Error handling
 
-**Document Version**: 1.0  
-**Last Updated**: 2026-09-26
+The behaviour of each tab is specified in `docs/planning/UI_DESIGN_SPEC.md` (the "spec"). This guide describes how it is built.
+
+**Document Version**: 2.0 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab)
+**Last Updated**: 2026-11-07
 
 ---
 
 ## 🏗️ High-Level Architecture
 
 ```text
-┌─────────────────────────────────────────────────────────┐
-│           VS CODE EXTENSION PROCESS                      │
-├─────────────────────────────────────────────────────────┤
-│                                                           │
-│  extension.ts (Activation)                              │
-│  └── QuantumSidebarProvider (Main Provider)             │
-│      ├── Webview (HTML/CSS/JS)                          │
-│      │   ├── Monitor Tab (Circuit Visualization)        │
-│      │   ├── Learn Tab (Curriculum)                     │
-│      │   ├── Practice Tab (Exercises)                   │
-│      │   ├── Settings Tab (Configuration)               │
-│      │   └── Chat Sidebar (AI Assistant)                │
-│      │                                                   │
-│      └── Services (Business Logic)                      │
-│          ├── CircuitExtractorService (HTTP)             │
-│          ├── AuthService (Keycloak)                     │
-│          ├── AIService (Chat)                           │
-│          ├── StateManager (Local State)                 │
-│          └── StorageService (Persistent Storage)        │
-│                                                           │
-│  QuantumHoverProvider (Hover Documentation)             │
-│                                                           │
-│  State Management                                        │
-│  ├── User State (Session)                               │
-│  ├── Circuit State (Current Circuit Data)               │
-│  └── Progress State (Learning Progress)                 │
-│                                                           │
-└─────────────────────────────────────────────────────────┘
-         │                    │                    │
-         │ HTTP Requests      │ Webview Messages  │ Commands
-         ▼                    ▼                    ▼
-    ┌─────────────────────────────────────────────────────┐
-    │              BACKEND (Node.js / Express)            │
-    │  /api/quantum/extract-circuit, /api/auth/*, etc.   │
-    └─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│                  VS CODE EXTENSION HOST (Node 22)                │
+├──────────────────────────────────────────────────────────────────┤
+│  extension.ts (activation, editor events, commands)              │
+│  └── QuantumSidebarProvider (WebviewViewProvider)                │
+│      ├── LiveCircuitController  (Monitor + Canvas pipeline)      │
+│      ├── CircuitExtractorService (fetch → /api/circuit/*)        │
+│      ├── AuthService, AIService, ProgressService, …              │
+│      └── Webview (one HTML document)                             │
+│          ├── Tab bar: Monitor | Canvas | Analyze | Chat | Learn  │
+│          ├── Settings panel (overlay, opened from title-bar gear)│
+│          ├── inline <script>: acquireVsCodeApi, Chat, Learn      │
+│          ├── tabs.js          (tab bar, compact mode, Settings)  │
+│          ├── circuit-views.js (circuit store, Monitor, Canvas)   │
+│          └── analyze.js       (4 Analyze cards)                  │
+│                                                                  │
+│  QuantumHoverProvider (hover documentation)                      │
+└──────────────────────────────────────────────────────────────────┘
+          │ fetch + Bearer JWT              │ postMessage
+          ▼                                 ▼
+┌──────────────────────────────┐   (extension ↔ webview, see
+│ Backend (Node/Express :3000) │    "Message Protocol" below)
+│ /api/circuit/extract         │
+│ /api/circuit/simulate …      │──► qiskit-runner (:5001, Docker)
+└──────────────────────────────┘
 ```
+
+There is **no local circuit parsing**. The old regex parser (`QiskitInterpreter`) and the webview SVG drawer were removed. All metrics, drawings and analyses come from real Qiskit in the runner (spec §3).
 
 ---
 
@@ -62,79 +56,46 @@ This document describes the architecture of the QUANTUM STUDIO VS Code extension
 
 ### 1. **extension.ts** — Entry Point
 
-**Purpose**: Activate extension, set up providers and commands
-
 **Responsibilities**:
-- Check VS Code version
-- Instantiate providers (QuantumSidebarProvider, QuantumHoverProvider)
-- Register commands
-- Set up subscriptions
-- Handle activation events
+- Instantiate `QuantumSidebarProvider` and `QuantumHoverProvider`
+- `onDidChangeActiveTextEditor` → `provider.updateDetection()` + `provider.onActiveEditorChanged(editor)`
+- `onDidChangeTextDocument` (active document only) → `provider.updateDetection()` + `provider.onDocumentChanged(doc)`
+- Auth changes → `provider.refreshAuthStatus()` + `provider.onAuthChanged(signedIn)`
+- Commands: `quantum-studio.openSettings` → `provider.showSettings()` (title-bar gear and Command Palette "Quantum Studio: Open Settings"), plus `login`, `logout`, `toggleDomain`, `resetProgress`, `showDocumentation`, `healthCheck`
 
-**Flow**:
-
-```typescript
-export async function activate(context: vscode.ExtensionContext) {
-  // 1. Initialize services
-  // 2. Register providers
-  // 3. Register commands
-  // 4. Setup event listeners
-}
-
-export function deactivate() {
-  // Cleanup
-}
-```
+`package.json` contributes the `openSettings` command with `$(settings-gear)` in the view's `view/title` menu, and declares `quantumStudio.circuitViewer.maxQubits` (default 25) and `quantumStudio.circuitViewer.maxGates` (default 100).
 
 ---
 
 ### 2. **QuantumSidebarProvider** — Main UI Provider
 
-**Purpose**: Manage the main sidebar webview and coordinate user interactions
+**File**: `frontend/src/QuantumSidebarProvider.ts`
 
 **Responsibilities**:
-- Create and manage webview
-- Handle file changes and code extraction
-- Message routing (extension ↔ webview)
-- Update UI based on state changes
-- Coordinate with services
+- Build the webview HTML shell (tab bar, views, Settings panel) and load the media files
+- Route webview messages to services
+- Own the `LiveCircuitController` and the in-flight Analyze requests
+- Post `activeFile` whenever the active editor (or its quantum detection) changes
 
-**File Structure**:
+**Circuit-related members**:
 
 ```typescript
-export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
-  // Webview management
-  private _view?: vscode.WebviewView;
-  private webviewHtml: string;
+private readonly _extractor = new CircuitExtractorService();
+private readonly _live: LiveCircuitController;             // Monitor + Canvas
+private readonly _analyzeRequests = new Map<string, AbortController>(); // keyed by webview requestId
 
-  // Services
-  private circuitExtractor: CircuitExtractorService;
-  private authService: AuthService;
-  private aiService: AIService;
-  private stateManager: StateManager;
-
-  // State
-  private lastValidCircuits: CircuitMetadata[] = [];
-  private currentFile?: vscode.TextDocument;
-
-  // Methods
-  async resolveWebviewView(): Promise<void>
-  private setupFileWatchers(): void
-  private onActiveEditorChanged(): void
-  private extractAndSendCircuits(): void
-  private onWebviewMessage(message: any): Promise<void>
-  private getHtmlForWebview(): string
-}
+public onDocumentChanged(doc)          // → _postActiveFile(); _live.schedule(doc)
+public onActiveEditorChanged(editor)   // → _postActiveFile(editor); _live.runNow(doc)
+public onAuthChanged(signedIn)         // sign-in → runNow(force); sign-out → _live.reset()
+public showSettings()                  // posts showSettings; queued if the view is hidden
+private _runAnalyze(msg)               // handles analyzeRun
 ```
 
-**Lifecycle**:
+`runNow` is also called on the webview's `ready` message (forced) and when the view becomes visible.
 
-1. **Construction** → Services initialized
-2. **Resolution** → Webview created, HTML rendered
-3. **File Watching** → Triggers on file save, editor change
-4. **Circuit Extraction** → Calls CircuitExtractorService
-5. **Message Handling** → Routes webview messages to services
-6. **Disposal** → Cleanup on deactivation
+**Eligibility** for live extraction: the document is Python, a quantum domain is detected, and the user is signed in.
+
+**`analyzeRun`** reads the **current text** of the active editor. If its URI differs from `msg.uri`, it replies `analyzeResult { ok: false, code: 'FILE_CHANGED' }`. Otherwise it calls `CircuitExtractorService.analyze()` with an `AbortController` stored under the request's `requestId`; `analyzeCancel` aborts it and the provider replies `analyzeCancelled`.
 
 ---
 
@@ -148,138 +109,93 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 - Link to documentation
 - Show examples
 
-**Implementation**:
-
-```typescript
-export class QuantumHoverProvider implements vscode.HoverProvider {
-  async provideHover(document, position, token): Promise<vscode.Hover> {
-    // Get word at cursor position
-    // Look up in documentation
-    // Return formatted markdown
-  }
-}
-```
-
 ---
 
 ## 🔄 Data Flow
 
-### Circuit Extraction Flow
+### Live Circuit Pipeline (Monitor + Canvas, spec §4)
 
 ```
-User saves Python file
+Edit in a Qiskit .py file
     ↓
-File watcher triggered: onDidSaveTextDocument()
+extension.ts → provider.onDocumentChanged(doc)
     ↓
-QuantumSidebarProvider.extractAndSendCircuits()
+LiveCircuitController.schedule(doc)      300 ms trailing debounce
     ↓
-1. Get active editor code
-2. Post 'loading' message to webview
+runNow(doc)
+    ├─ not eligible (not Python / not quantum / signed out) → stop
+    ├─ skip-identical: same text as last request for this URI → stop (unless force)
+    ├─ latest wins: abort the in-flight request (it posts nothing)
+    └─ post extractStart { requestId, uri }
     ↓
-CircuitExtractorService.extractCircuits(code)
+CircuitExtractorService.extractCircuits(code, signal)   10 s client timeout
     ↓
-HTTP POST /api/quantum/extract-circuit
+POST /api/circuit/extract  →  backend  →  qiskit-runner (sandboxed subprocess)
     ↓
-Backend receives code
+post extractResult { requestId, uri, circuits, elapsedMs }
+  or extractError  { requestId, uri, error, code }
     ↓
-Forwards to qiskit-runner container
+circuit-views.js store: files[uri] updated (stored for every URI, rendered only for the active file)
     ↓
-Container extracts circuits (Python)
+Monitor metrics + diagnostics, Canvas drawing + status line, Analyze availability
+```
+
+Canvas shows `Still running… Ns` with **Cancel** after 2 s. Cancel posts `extractCancel`, the controller aborts and posts `extractCancelled`.
+
+One extract response serves both Monitor and Canvas, so they always agree.
+
+### Analyze Flow (spec §5)
+
+```
+User clicks Run in a card (analyze.js)
     ↓
-Returns { success, circuits[], error }
+client-side validation (e.g. shots 1–100,000) → inline message, no request
     ↓
-CircuitExtractorService parses response
+post analyzeRun { requestId: "<op>-<n>", op, uri, circuit, params }
     ↓
-Store in lastValidCircuits
+provider._runAnalyze → reads the active document's current text
     ↓
-Post 'circuitsExtracted' message to webview
+CircuitExtractorService.analyze(op, { code, circuit, ...params }, signal)   30 s client timeout
     ↓
-Webview renders circuit diagram
+POST /api/circuit/<op>
     ↓
-User sees circuit visualization
+post analyzeResult { requestId, op, ok: true, result, meta }
+  or analyzeResult { requestId, op, ok: false, error, code }
+  or analyzeCancelled { requestId, op }
+    ↓
+analyze.js renders the card (ignores results whose requestId is no longer current)
 ```
 
 ---
 
 ### Message Protocol: Extension ↔ Webview
 
-#### Extension → Webview Messages
+Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`) adds its own `message` listener and handles only its own message types.
 
-**Message Type**: `loading`
-```typescript
-{
-  type: 'loading',
-  data: boolean  // true = show spinner, false = hide
-}
-```
+#### Extension → Webview (circuit pipeline)
 
-**Message Type**: `circuitsExtracted`
-```typescript
-{
-  type: 'circuitsExtracted',
-  data: {
-    circuits: CircuitMetadata[],
-    count: number
-  }
-}
-```
+| `type` | Payload |
+|--------|---------|
+| `activeFile` | `{ uri, fileName, isQuantum, framework, config: { maxQubits, maxGates } }` |
+| `extractStart` | `{ requestId, uri }` |
+| `extractResult` | `{ requestId, uri, circuits: CircuitMetadata[], elapsedMs }` |
+| `extractError` | `{ requestId, uri, error, code }` |
+| `extractCancelled` | `{ requestId, uri }` |
+| `analyzeResult` | `{ requestId, op, ok: true, result, meta }` or `{ requestId, op, ok: false, error, code }` |
+| `analyzeCancelled` | `{ requestId, op }` |
+| `showSettings` | `{}` |
 
-**Message Type**: `circuitsError`
-```typescript
-{
-  type: 'circuitsError',
-  data: {
-    error: string,
-    circuits?: CircuitMetadata[]  // Previous valid circuits
-  }
-}
-```
+#### Webview → Extension (circuit pipeline)
 
-**Message Type**: `authChanged`
-```typescript
-{
-  type: 'authChanged',
-  data: {
-    authenticated: boolean,
-    user?: { name, email }
-  }
-}
-```
+| `type` | Payload |
+|--------|---------|
+| `ready` | `{}`, posted on `DOMContentLoaded` after all modules have run. The host re-runs extraction (forced) |
+| `extractRefresh` | `{}`, Canvas Refresh → `runNow(force)` |
+| `extractCancel` | `{ requestId }` |
+| `analyzeRun` | `{ requestId, op, uri, circuit, params }` (`op` ∈ `simulate`, `statevector`, `noise`, `optimize`) |
+| `analyzeCancel` | `{ requestId }` |
 
-#### Webview → Extension Messages
-
-**Message Type**: `refreshCircuits`
-```typescript
-{
-  type: 'refreshCircuits'
-}
-```
-Handler: Calls `extractAndSendCircuits()`
-
-**Message Type**: `login`
-```typescript
-{
-  type: 'login'
-}
-```
-Handler: Calls `AuthService.login()`
-
-**Message Type**: `logout`
-```typescript
-{
-  type: 'logout'
-}
-```
-Handler: Calls `AuthService.logout()`
-
-**Message Type**: `selectExercise`
-```typescript
-{
-  type: 'selectExercise',
-  data: { exerciseId: string }
-}
-```
-Handler: Calls `StateManager.selectExercise()`
+The pre-existing messages (`update`, `detail`, `authStatus`, `authChecking`, `chatMessage`, `aiResponse`, login/logout, API keys, Learn and practice messages) are unchanged, except that `update` no longer carries `metrics`, `warnings` or `gateOperations`.
 
 ---
 
@@ -287,42 +203,49 @@ Handler: Calls `StateManager.selectExercise()`
 
 ### 1. **CircuitExtractorService**
 
-**Purpose**: Extract quantum circuits via backend API
-
-**Interface**:
+**File**: `frontend/src/services/CircuitExtractorService.ts`
+**Purpose**: Client for the backend circuit endpoints (spec §12)
 
 ```typescript
 export class CircuitExtractorService {
-  async extractCircuits(code: string): Promise<{
-    success: boolean;
-    circuits: CircuitMetadata[];
-    error: string | null;
-  }>
-
-  shouldAutoRender(circuit: CircuitMetadata): boolean
+  extractCircuits(code: string, signal?: AbortSignal): Promise<ExtractionResult>   // 10 s timeout
+  analyze(op: AnalyzeOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> // 30 s
 }
 ```
 
-**Flow**:
+- Transport is a private `postJson()` over global `fetch` to `http://localhost:3000` (module constant), with `Authorization: Bearer <token>` from `AuthService`.
+- Signals are combined with `AbortSignal.any([signal, AbortSignal.timeout(ms)])`. A caller abort returns `{ cancelled: true }`; a timeout returns `CLIENT_TIMEOUT`. `postJson()` never throws.
+- `CircuitMetadata` carries the spec §12.3 fields: `name, qasm, textDraw, num_qubits, num_gates, framework, depth, tCount, twoQubitGates, numClbits, unusedQubits, hasMeasurements, ops`.
 
+**Error codes** returned to callers:
+
+| Source | Codes |
+|--------|-------|
+| Backend envelope `{ status, error, code }` | `VALIDATION_ERROR`, `CIRCUIT_NOT_FOUND`, `PAYLOAD_TOO_LARGE`, `EXECUTION_ERROR`, `EXECUTION_TIMEOUT`, `UNSUPPORTED_CIRCUIT`, `LIMIT_EXCEEDED`, `NO_CIRCUITS`, `RATE_LIMITED`, `RUNNER_UNAVAILABLE`, `INTERNAL_ERROR`, `RUNNER_TIMEOUT` |
+| Client-side | `NOT_AUTHENTICATED` (no token, or HTTP **401 or 403**: keycloak-connect answers a missing or expired token with a plain-text 403 "Access denied"), `BACKEND_UNAVAILABLE`, `CLIENT_TIMEOUT`, `INVALID_RESPONSE`, `HTTP_ERROR`; the provider adds `FILE_CHANGED` |
+
+A `NOT_AUTHENTICATED` error always carries the message "Your session has expired. Please sign in again."
+
+### 2. **LiveCircuitController**
+
+**File**: `frontend/src/services/LiveCircuitController.ts`
+
+```typescript
+class LiveCircuitController {
+  schedule(doc)                            // 300 ms trailing debounce (edits)
+  runNow(doc, opts?: { force?: boolean })  // editor switch, visibility, sign-in, ready, Refresh
+  cancel(requestId: number)                // user Cancel → extractCancelled
+  reset()                                  // sign-out: abort and forget
+  dispose()
+}
 ```
-1. Receive Python code
-2. HTTP POST to backend
-3. Wait for response (5s timeout)
-4. Parse JSON response
-5. Return structured result
-```
 
-**Error Handling**:
-
-- HTTP errors → return `{ success: false, error: message }`
-- Timeout → return timeout error
-- Invalid JSON → return parse error
-- Network error → return connection error
+- **Skip-identical**: `Map<uri, lastRequestedText>`, bypassed by `force`.
+- **Latest wins**: one in-flight request; a new one aborts it. A superseded request posts nothing. If the superseded request was for a different file, that file's remembered text is cleared so returning to it re-requests.
 
 ---
 
-### 2. **AuthService**
+### 3. **AuthService**
 
 **Purpose**: Handle user authentication via Keycloak
 
@@ -379,7 +302,7 @@ await context.secrets.delete('quantumstudio-token');
 
 ---
 
-### 3. **AIService**
+### 4. **AIService**
 
 **Purpose**: Send chat messages to AI backend
 
@@ -429,7 +352,7 @@ Webview displays in chat
 
 ---
 
-### 4. **StateManager**
+### 5. **StateManager** (`frontend/src/state/StateManager.ts`)
 
 **Purpose**: Manage local extension state
 
@@ -472,7 +395,7 @@ fs.writeFileSync(path, JSON.stringify(data));
 
 ---
 
-### 5. **StorageService**
+### 6. **StorageService** (planned; not implemented)
 
 **Purpose**: Abstract storage operations
 
@@ -491,203 +414,119 @@ export class StorageService {
 
 ## 🌐 Webview Integration
 
+### File Layout
+
+| File | Role |
+|------|------|
+| `frontend/src/QuantumSidebarProvider.ts` | HTML shell, inline script (Chat, Learn, auth UI), host-side message handling |
+| `frontend/media/sidebar.css` | Every sidebar style. Theme token aliases on `:root` (spec §11), no colour literals |
+| `frontend/media/tabs.js` | Tab bar, compact (icon-only) mode with overflow guard, arrow-key navigation, `activeTab` persistence, Settings panel |
+| `frontend/media/circuit-views.js` | Shared circuit store and selector; Monitor (spec §3) and Canvas (spec §4) |
+| `frontend/media/analyze.js` | The 4 Analyze cards (spec §5) |
+| `node_modules/@vscode/codicons/dist/codicon.css` | Tab and button icons (`@vscode/codicons` 0.0.36) |
+
+The legacy `circuit-viewer.js` / `circuit-viewer.css` were deleted.
+
 ### Webview HTML Structure
 
-**File**: `frontend/media/circuit-viewer.js` and `circuit-viewer.css`
-
 ```html
-<!DOCTYPE html>
-<html>
 <head>
-  <link rel="stylesheet" href="circuit-viewer.css">
+  <link rel="stylesheet" href="…/katex.min.css">
+  <link rel="stylesheet" href="…/codicon.css">
+  <link rel="stylesheet" href="…/sidebar.css">
 </head>
 <body>
-  <div id="app">
-    <!-- Tabs -->
-    <div class="tabs">
-      <div class="tab active" data-tab="monitor">Monitor</div>
-      <div class="tab" data-tab="learn">Learn</div>
-      <div class="tab" data-tab="practice">Practice</div>
-      <div class="tab" data-tab="settings">Settings</div>
-    </div>
-
-    <!-- Tab content -->
-    <div id="monitor" class="tab-content"></div>
-    <div id="learn" class="tab-content"></div>
-    <div id="practice" class="tab-content"></div>
-    <div id="settings" class="tab-content"></div>
+  <div class="tabs" id="nav-tabs" role="tablist">            <!-- 5 tabs, Codicon + label -->
+    monitor (dashboard) · canvas (circuit-board) · analyze (graph) · chat (comment-discussion) · learn (mortar-board)
   </div>
-
-  <script src="circuit-viewer.js"></script>
+  <div id="detail-view">…</div>                              <!-- lesson detail overlay -->
+  <div id="settings-panel" class="settings-panel" hidden>    <!-- wraps #account-view; ← Back -->
+  <div class="content">
+    <div id="auth-lock" class="locked-overlay">…</div>       <!-- covers content only; tabs stay visible -->
+    <div id="monitor-view" class="view">…</div>
+    <div id="canvas-view"  class="view">…</div>
+    <div id="analyze-view" class="view">
+      <div id="analyze-empty" class="empty-state">…</div>
+      <div id="analyze-content" hidden></div>                <!-- filled by analyze.js -->
+    </div>
+    <div id="chat-view" class="view">…</div>
+    <div id="learn-view" class="view">…</div>
+  </div>
+  <script> const vscode = acquireVsCodeApi(); window.vscode = vscode; … </script>
+  <script src="…/tabs.js"></script>
+  <script src="…/circuit-views.js"></script>
+  <script src="…/analyze.js"></script>
 </body>
-</html>
 ```
 
-### Webview JavaScript Pattern
+The inline script runs first because `acquireVsCodeApi()` may be called only once; the modules use `window.vscode`.
 
-```javascript
-(function() {
-  const vscode = acquireVsCodeApi();
-  
-  // Listen for messages from extension
-  window.addEventListener('message', event => {
-    const message = event.data;
-    
-    switch(message.type) {
-      case 'circuitsExtracted':
-        renderCircuits(message.data.circuits);
-        break;
-      case 'loading':
-        toggleLoading(message.data);
-        break;
-      // ... other message types
-    }
-  });
+### Shared Circuit Store (`circuit-views.js`)
 
-  // Send messages to extension
-  function sendMessage(type, data) {
-    vscode.postMessage({ type, data });
-  }
-
-  // Event handlers
-  document.getElementById('refreshBtn').addEventListener('click', () => {
-    sendMessage('refreshCircuits', {});
-  });
-})();
+```js
+state = {
+  activeFile: { uri, fileName, isQuantum, framework, config },
+  files: { [uri]: { circuits, lastValidAt, elapsedMs, status, error, code, requestId, startedAt } },
+  selected: { [uri]: circuitName }          // shared selection across Monitor, Canvas, Analyze
+}
+// status ∈ 'idle' | 'loading' | 'slow' | 'live' | 'stale' | 'cancelled' | 'error'
 ```
 
-**Key Points**:
+- Results are stored for every URI; only the active file is rendered.
+- Selection: keep the current name if it still exists after re-extraction, otherwise the last circuit.
+- Public API used by `analyze.js`: `window.circuitStore.{getActiveFile, getEntry, getSelectedName, getSelectedCircuit, hasCircuits, select, mountSelector(el), subscribe(fn)}`.
+- DOM event `circuitSelectionChanged` on `document`, detail `{ uri, name, circuit, reason: 'user' | 'auto' | 'file' }`. It also fires on a file switch.
 
-- Use `acquireVsCodeApi()` to get API (must be called synchronously)
-- Window object shared with extension (but sandboxed CSS/scripts)
-- Two-way message passing via `postMessage()` and `onDidReceiveMessage()`
-- Webview loses state on reload
+### Analyze Tab (`analyze.js`)
+
+- Four independent cards (Simulation, Statevector, Noise, Optimize), always expanded, each with a controller `{ running, requestId, slowTimer }`. Cards can run at the same time; a card runs one request at a time.
+- Locked controls: shots 1000 (integer 1–100,000, validated client-side); noise model Depolarizing, p slider 0.000–0.200 step 0.001 shown to 3 decimals, noise shots fixed at 1000; optimization level radios 0–3, default 2.
+- Running: the button reads `Running…` with a spinning Codicon. A Cancel link appears after 2 s and posts `analyzeCancel`.
+- Run buttons are disabled, with a hint, until the active file has at least one extracted circuit.
+- `circuitSelectionChanged` (selection or file change) cancels in-flight requests and resets every card to its placeholder; late results for old request IDs are ignored.
+- Rendering helpers: `limitOutcomes` (≤ 16 basis states → show all including 0 %, otherwise the top 32 observed plus `+N more outcomes`), `formatPercent`, `formatAmplitude`, `formatDelta`, `renderBars`. Noise rows show a muted ideal bar and an accent noisy bar, scaled to the same maximum.
+- Errors render inside the card in `--warning`; `RUNNER_UNAVAILABLE` adds the `docker compose --profile qiskit up -d qiskit-runner` hint.
+
+### Theme (spec §11)
+
+`sidebar.css` defines aliases such as `--bg`, `--fg`, `--accent`, `--button-border`, `--card-bg`, `--code-bg`, `--code-fg`, `--warning`, `--chart-primary`, `--chart-muted`, `--shadow` on `:root`, each mapped to a `--vscode-*` token. Components use only these aliases; there are no `#hex`, `rgb()` or `hsl()` literals in the stylesheet, the webview scripts or the provider's inline styles. Primary buttons take their border from `--button-border` so they stay outlined in High Contrast, where `button.background` is unset.
 
 ---
 
 ## 🔄 State Management Pattern
 
-### User State
-
-```typescript
-interface UserState {
-  authenticated: boolean;
-  userId: string;
-  userName: string;
-  email: string;
-  token?: string;
-}
-```
-
-**Storage**: SecretStorage (token), GlobalState (user info)
-
-### Circuit State
-
-```typescript
-interface CircuitState {
-  currentCode: string;
-  circuits: CircuitMetadata[];
-  selectedCircuitIndex: number;
-  lastExtracted: Date;
-  error?: string;
-}
-```
-
-**Storage**: WorkspaceState (per workspace)
-
-### Progress State
-
-```typescript
-interface ProgressState {
-  completedLessons: Set<string>;
-  currentLesson: string;
-  practiceAttempts: Map<string, number>;
-  streaks: { [key: string]: number };
-}
-```
-
-**Storage**: GlobalState (persistent)
+| State | Where it lives |
+|-------|----------------|
+| Auth token | `AuthService` (VS Code SecretStorage) |
+| Circuit data and selection | Webview memory (`circuit-views.js` store). Rebuilt from a forced re-extraction on `ready` |
+| Analyze results | Webview memory, per card. Cleared on selection or file change |
+| Active tab | `vscode.setState({ activeTab })`, merged with existing webview state |
+| Learn progress | `ProgressService` / backend |
 
 ---
 
 ## ⚙️ Lifecycle Management
 
-### Extension Activation
-
-```typescript
-1. VS Code loads extension
-2. extension.ts activate() called
-3. Create providers
-4. Register commands
-5. Set up event listeners
-6. Extension ready
-```
-
-### Extension Deactivation
-
-```typescript
-1. User disables extension or closes VS Code
-2. extension.ts deactivate() called
-3. Cleanup resources
-4. Stop listeners
-5. Close connections
-```
-
 ### Provider Lifecycle
 
-```typescript
-1. resolveWebviewView() called
-2. Webview created and HTML set
-3. Message handlers registered
-4. File watchers set up
-5. Data fetched from backend
-6. Webview displayed
-7. User interacts with webview
-8. dispose() called on close
+```
+1. resolveWebviewView() → HTML shell set, message handler registered
+2. Webview modules run → 'ready' posted on DOMContentLoaded
+3. Host posts activeFile and runs a forced extraction
+4. Editor events → schedule() / runNow()
+5. View hidden → webview unloaded; on visible: updateDetection() + runNow() + pending showSettings
+6. dispose() → controller disposed, in-flight Analyze requests aborted
 ```
 
 ---
 
 ## 🛡️ Error Handling
 
-### Service-Level Error Handling
-
-Each service catches errors and returns structured results:
-
-```typescript
-try {
-  const result = await this.circuitExtractor.extractCircuits(code);
-  if (!result.success) {
-    console.error('Extraction failed:', result.error);
-    return { error: result.error, circuits: [] };
-  }
-  return result;
-} catch (error) {
-  console.error('Network error:', error);
-  return { error: error.message, circuits: [] };
-}
-```
-
-### UI-Level Error Handling
-
-Provider shows user-friendly error messages:
-
-```typescript
-try {
-  await this.extractAndSendCircuits();
-} catch (error) {
-  vscode.window.showErrorMessage(`Circuit extraction failed: ${error.message}`);
-  // Still display last valid circuits
-}
-```
-
-### Resilience Strategies
-
-1. **Last Valid State**: Keep `lastValidCircuits` for fallback
-2. **Timeouts**: 5-second timeout on backend calls
-3. **Retry Logic**: User can manually retry via "Refresh" button
-4. **Error Logging**: All errors logged to "Quantum Studio" output channel
-5. **User Notifications**: Toast messages for user awareness
+- **Services never throw** for network or HTTP failures. `postJson()` maps them to codes (see CircuitExtractorService above).
+- **Monitor / Canvas**: an error with a previous valid result shows the stale banner `⚠ Showing last valid state` and keeps the last metrics and drawing. Without a previous result it shows the error text, plus the runner hint for `RUNNER_UNAVAILABLE`.
+- **Analyze**: errors appear inside the card, never as popups.
+- **Signed out / expired token**: requests fail with `NOT_AUTHENTICATED` and the message "Please sign in again" (never "HTTP 403").
+- **Timeouts** (extension → backend): 10 s extract, 30 s analysis (spec §12.8).
 
 ---
 
@@ -695,126 +534,48 @@ try {
 
 ### Token Management
 
-- Store JWT in SecretStorage (encrypted by VS Code)
-- Never log tokens to console
-- Refresh tokens before expiration
-- Clear on logout
+- JWT kept by `AuthService` in SecretStorage; sent only as `Authorization: Bearer` to `localhost:3000`
+- Cleared on logout
 
 ### Code Handling
 
-- Code sent to backend via HTTPS (production)
-- Never stored locally
-- Limited to 8KB for prompt context
-- Execution only in sandboxed container
+- The active file's code is sent to the backend, which executes it only inside the sandboxed qiskit-runner container
+- Code is never stored by the extension
 
 ### XSS Prevention
 
-- Webview uses `restrictedContext` mode
-- No eval() or inline scripts
-- Content Security Policy enforced
-- User input sanitized before display
+- Circuit names, error messages, `textDraw` and every analysis result are user- or server-derived. `circuit-views.js` and `analyze.js` insert them only with `textContent`, never `innerHTML`.
+- The webview runs with `enableScripts`. It has an inline bootstrap script and no Content-Security-Policy meta tag yet; adding a nonce-based CSP is a possible follow-up.
 
 ---
 
 ## 📊 Performance Optimization
 
-### Lazy Loading
-
-```typescript
-// Load services on demand, not all at activation
-let aiService: AIService | undefined;
-
-function getAIService(): AIService {
-  if (!aiService) {
-    aiService = new AIService(context);
-  }
-  return aiService;
-}
-```
-
-### Debouncing File Changes
-
-```typescript
-private extractDebounce: NodeJS.Timeout | undefined;
-
-private resetExtractTimer() {
-  if (this.extractDebounce) {
-    clearTimeout(this.extractDebounce);
-  }
-  
-  this.extractDebounce = setTimeout(() => {
-    this.extractAndSendCircuits();
-  }, 1000);  // Wait 1s after last change
-}
-```
-
-### Caching
-
-```typescript
-private circuitCache: Map<string, CircuitMetadata[]> = new Map();
-
-async extractCircuits(code: string): Promise<CircuitMetadata[]> {
-  const codeHash = hash(code);
-  
-  if (this.circuitCache.has(codeHash)) {
-    return this.circuitCache.get(codeHash)!;
-  }
-  
-  const circuits = await this.doExtraction(code);
-  this.circuitCache.set(codeHash, circuits);
-  return circuits;
-}
-```
+- **Debounce**: 300 ms trailing debounce on edits (`LiveCircuitController`).
+- **Skip-identical**: no request when the text equals the last requested text for that URI.
+- **Latest wins**: superseded requests are aborted, so at most one extract is in flight.
+- **One response, two tabs**: Monitor and Canvas share each extract result.
+- **Large circuits**: Canvas gates drawings above `maxQubits` / `maxGates` behind a "Show drawing" button (no extra request).
+- **Known limitation**: each runner request starts a fresh Python process (~1 s Qiskit import), which dominates latency (handoff §11).
 
 ---
 
-## 🧪 Testing Strategy
+## 🧪 Testing
 
-### Unit Tests
-
-Test services in isolation:
-
-```typescript
-describe('CircuitExtractorService', () => {
-  it('should extract simple circuit', async () => {
-    const service = new CircuitExtractorService('http://localhost:3000');
-    const result = await service.extractCircuits(code);
-    expect(result.success).toBe(true);
-  });
-});
-```
-
-### Integration Tests
-
-Test extension with mock backend:
-
-```typescript
-describe('QuantumSidebarProvider', () => {
-  it('should update UI on circuit extraction', async () => {
-    // Setup mock backend
-    // Create provider
-    // Simulate file save
-    // Assert UI updates
-  });
-});
-```
-
-### E2E Tests
-
-Test full workflow with real backend.
+- Compile: `node node_modules/typescript/bin/tsc -p ./` (files in `node_modules/.bin` are not executable on the development machine).
+- Lint is currently broken (ESLint 9 without `eslint.config.js`).
+- Manual verification checklist: `docs/handoff/UI_REBUILD.md` §10.3–§10.4.
 
 ---
 
 ## 📚 Related Documentation
 
-- **README.md** — User-facing documentation
-- **CONTRIBUTING.md** — Contribution guidelines
-- Parent directory documentation:
-  - **ARCHITECTURE.md** — System-wide architecture
-  - **API_DOCUMENTATION.md** — Backend endpoints
-  - **DEPLOYMENT.md** — Deployment procedures
+- `docs/planning/UI_DESIGN_SPEC.md` — UI and API specification (source of truth)
+- `docs/architecture/API_DOCUMENTATION.md` — Backend endpoints
+- `docs/handoff/UI_REBUILD.md` — Rebuild plan and verification checklist
+- `README.md` — User-facing documentation
 
 ---
 
-**Last Updated**: 2026-09-26  
+**Last Updated**: 2026-11-07
 **Status**: Current

@@ -12,15 +12,24 @@ import { AIService } from './services/AIService';
 import { ProgressService } from './services/ProgressService';
 import { ChallengeService } from './services/ChallengeService';
 import { renderMarkdown } from './services/MarkdownRenderer';
-import { CircuitExtractorService } from './services/CircuitExtractorService';
-
-const QREG_REGEX = /(\w+)\s*=\s*QuantumRegister\((\d+)/g;
-const CIRC_REGEX = /(\w+)\s*=\s*QuantumCircuit\(([^)]*)\)/g;
+import { CircuitExtractorService, ANALYZE_OPS, AnalyzeOp } from './services/CircuitExtractorService';
+import { LiveCircuitController } from './services/LiveCircuitController';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
   private _view?: vscode.WebviewView;
   private _debounceTimer?: NodeJS.Timeout;
+
+  /** Backend client for /api/circuit/* (spec §12). */
+  private readonly _extractor = new CircuitExtractorService();
+  /** Live extract pipeline for Monitor + Canvas (spec §4). */
+  private readonly _live: LiveCircuitController;
+  /** In-flight Analyze requests, keyed by the webview's requestId. */
+  private readonly _analyzeRequests = new Map<string, AbortController>();
+  /** Last `activeFile` payload posted, to skip identical re-posts. */
+  private _lastActiveFileKey: string | undefined;
+  /** showSettings() arrived while the webview was hidden/unloaded; deliver once it is ready. */
+  private _pendingShowSettings = false;
 
   constructor(
     private readonly _extensionUri: vscode.Uri,
@@ -28,6 +37,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     private readonly _context: vscode.ExtensionContext
   ) {
     this.logger = ErrorLogger.getInstance();
+    this._live = new LiveCircuitController(
+      this._extractor,
+      msg => { this._view?.webview.postMessage(msg); },
+      doc => this._isLiveEligible(doc),
+    );
   }
   private logger: ErrorLogger;
 
@@ -53,13 +67,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this.updateDetection();
           // Push current auth status to freshly loaded webview
           this._sendAuthStatus();
-          // Trigger drawer extraction if there's already quantum code open
-          const editor = vscode.window.activeTextEditor;
-          const code = editor ? editor.document.getText() : '';
-          const domain = this.detectDomain(code);
-          if (domain && code.trim() && AuthService.getInstance().currentUser) {
-            this._runDrawerExtraction(code).catch(() => {});
-          }
+          // A (re)loaded webview has an empty circuit store: re-send the active
+          // file and force one extraction so it is not skipped as identical.
+          this._lastActiveFileKey = undefined;
+          this._postActiveFile();
+          this._runLiveNow({ force: true });
+          this._flushPendingShowSettings();
           break;
         }
         case 'openLesson': {
@@ -195,26 +208,21 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           }, 'chatMessage');
           break;
         }
-        case 'refreshCircuits': {
-          // Manual refresh — re-run extraction on the current editor code
-          const editor = vscode.window.activeTextEditor;
-          const code = editor ? editor.document.getText() : this._lastDrawerCode;
-          if (code.trim()) {
-            await this._runDrawerExtraction(code);
-          }
+        case 'extractRefresh': {
+          this._runLiveNow({ force: true });
           break;
         }
-        case 'renderCircuit': {
-          // On-demand render for a single large circuit
-          if (!this._lastDrawerCode.trim()) break;
-          const extractor = this._getDrawerExtractor();
-          const result = await extractor.extractCircuits(this._lastDrawerCode);
-          if (result.success) {
-            const circuit = result.circuits.find(c => c.name === data.circuitName);
-            if (circuit) {
-              this._view?.webview.postMessage({ type: 'drawerRenderSingle', data: circuit });
-            }
-          }
+        case 'extractCancel': {
+          this._live.cancel(Number(data.requestId));
+          break;
+        }
+        case 'analyzeRun': {
+          this._runAnalyze(data).catch(err => this.logger.log('analyzeRun failed', err));
+          break;
+        }
+        case 'analyzeCancel': {
+          // The pending _runAnalyze call posts analyzeCancelled once the fetch aborts.
+          this._analyzeRequests.get(String(data.requestId))?.abort();
           break;
         }
       }
@@ -223,6 +231,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {
         this.updateDetection();
+        this._runLiveNow();
+        this._flushPendingShowSettings();
       }
     });
 
@@ -231,61 +241,124 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // Circuit Drawer: watchers, refresh logic, render helpers
+  // Live circuit pipeline (Monitor + Canvas) and Analyze requests
   // ═══════════════════════════════════════════════════════════════════════════
 
-  /** Last code sent to the drawer so we can re-run on manual refresh. */
-  private _lastDrawerCode: string = '';
-
-  /** Lazy-initialised extractor — created once we have the extension context. */
-  private _drawerExtractor: CircuitExtractorService | null = null;
-
-  private _getDrawerExtractor(): CircuitExtractorService {
-    if (!this._drawerExtractor) {
-      this._drawerExtractor = new CircuitExtractorService(this._context);
-    }
-    return this._drawerExtractor;
+  /** Python file + quantum domain detected + signed in (handoff §6.3). */
+  private _isLiveEligible(doc: vscode.TextDocument): boolean {
+    return doc.languageId === 'python'
+      && !!this.detectDomain(doc.getText())
+      && !!AuthService.getInstance().currentUser;
   }
 
-  /**
-   * Calls the backend /api/circuit/extract endpoint via CircuitExtractorService
-   * and pushes the result to the webview as drawerCircuits / drawerDisabled.
-   */
-  public async _runDrawerExtraction(code: string, isStale = false): Promise<void> {
+  private _runLiveNow(opts: { force?: boolean } = {}): void {
+    const doc = vscode.window.activeTextEditor?.document;
+    if (doc) this._live.runNow(doc, opts);
+  }
+
+  /** Called from extension.ts for edits to the active document. */
+  public onDocumentChanged(doc: vscode.TextDocument): void {
+    this._postActiveFile();
+    this._live.schedule(doc);
+  }
+
+  /** Called from extension.ts when the active editor changes. */
+  public onActiveEditorChanged(editor: vscode.TextEditor | undefined): void {
+    this._postActiveFile(editor);
+    if (editor) this._live.runNow(editor.document);
+  }
+
+  /** Called from extension.ts on sign-in / sign-out. */
+  public onAuthChanged(signedIn: boolean): void {
+    if (signedIn) {
+      this._runLiveNow({ force: true });
+    } else {
+      this._live.reset();
+    }
+  }
+
+  /** Opens the Settings panel (title-bar gear, spec §2.4). */
+  public showSettings(): void {
+    if (this._view?.visible) {
+      this._view.webview.postMessage({ type: 'showSettings' });
+      return;
+    }
+    // A hidden webview view is unloaded; a message posted now would be lost.
+    this._pendingShowSettings = true;
+    if (this._view) {
+      this._view.show?.(true);
+    } else {
+      vscode.commands.executeCommand(`${QuantumSidebarProvider.viewType}.focus`);
+    }
+  }
+
+  private _flushPendingShowSettings(): void {
+    if (!this._pendingShowSettings || !this._view) return;
+    this._pendingShowSettings = false;
+    this._view.webview.postMessage({ type: 'showSettings' });
+  }
+
+  /** Posts `activeFile` for the given (default: active) editor, if it changed. */
+  private _postActiveFile(editor: vscode.TextEditor | undefined = vscode.window.activeTextEditor): void {
     if (!this._view) return;
+    const doc = editor?.document;
+    const text = doc ? doc.getText() : '';
+    const isQuantum = !!doc && doc.languageId === 'python' && !!this.detectDomain(text);
+    const framework = !isQuantum ? null
+      : /\b(from|import)\s+cirq\b/.test(text) && !/\b(from|import)\s+qiskit\b/.test(text) ? 'cirq' : 'qiskit';
+    const config = vscode.workspace.getConfiguration('quantumStudio.circuitViewer');
+    const payload = {
+      type: 'activeFile',
+      uri: doc ? doc.uri.toString() : null,
+      fileName: doc ? path.basename(doc.fileName) : null,
+      isQuantum,
+      framework,
+      config: {
+        maxQubits: config.get<number>('maxQubits') ?? 25,
+        maxGates: config.get<number>('maxGates') ?? 100,
+      },
+    };
+    const key = JSON.stringify(payload);
+    if (key === this._lastActiveFileKey) return;
+    this._lastActiveFileKey = key;
+    this._view.webview.postMessage(payload);
+  }
 
-    // Show the drawer section and spinner
-    this._view.webview.postMessage({ type: 'drawerShow' });
-    this._view.webview.postMessage({ type: 'drawerLoading', data: true });
+  /** Handles `analyzeRun` (handoff §6.4): runs on the active editor's current text. */
+  private async _runAnalyze(data: any): Promise<void> {
+    const requestId = String(data?.requestId ?? '');
+    const op = data?.op as AnalyzeOp;
+    const reply = (msg: Record<string, unknown>) => this._view?.webview.postMessage({ type: 'analyzeResult', requestId, op, ...msg });
 
-    this._lastDrawerCode = code;
-    const extractor = this._getDrawerExtractor();
-    const result = await extractor.extractCircuits(code);
-
-    this._view.webview.postMessage({ type: 'drawerLoading', data: false });
-
-    if (!result.success || result.circuits.length === 0) {
-      // If we have a previous render and extraction just failed, mark as stale
-      if (isStale) {
-        this._view.webview.postMessage({ type: 'drawerCircuits', data: { autoRender: [], manualRender: [], stale: true } });
-      } else {
-        this._view.webview.postMessage({
-          type: 'drawerDisabled',
-          reason: result.error || 'No circuits found. Make sure you are logged in and the backend is running.',
-        });
-      }
+    if (!ANALYZE_OPS.includes(op)) {
+      reply({ ok: false, error: `Unknown analysis operation "${String(op)}".`, code: 'VALIDATION_ERROR' });
+      return;
+    }
+    const doc = vscode.window.activeTextEditor?.document;
+    if (!doc || doc.uri.toString() !== data.uri) {
+      reply({ ok: false, error: 'The active file changed. Run the analysis again.', code: 'FILE_CHANGED' });
       return;
     }
 
-    const autoRender = extractor.getAutoRenderableCircuits(result.circuits);
-    const manualRender = extractor.getManualRenderCircuits(result.circuits);
-
-    this._view.webview.postMessage({
-      type: 'drawerCircuits',
-      data: { autoRender, manualRender, stale: false },
-    });
+    const controller = new AbortController();
+    this._analyzeRequests.get(requestId)?.abort();
+    this._analyzeRequests.set(requestId, controller);
+    try {
+      const params = (data.params && typeof data.params === 'object') ? data.params : {};
+      const res = await this._extractor.analyze(op, { ...params, code: doc.getText(), circuit: data.circuit }, controller.signal);
+      if (res.cancelled) {
+        this._view?.webview.postMessage({ type: 'analyzeCancelled', requestId, op });
+      } else if (res.success) {
+        reply({ ok: true, result: res.result, meta: res.meta });
+      } else {
+        reply({ ok: false, error: res.error || 'Analysis failed.', code: res.code });
+      }
+    } finally {
+      if (this._analyzeRequests.get(requestId) === controller) {
+        this._analyzeRequests.delete(requestId);
+      }
+    }
   }
-
 
   /** Sends current auth status to the webview. */
   private async _sendAuthStatus(forceRefresh = false): Promise<void> {
@@ -474,12 +547,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
       if (domain) {
         this._view.title = `${domain.display_name} Monitor`;
-        const analysis = this.analyzeCircuit(text, domain);
         payload.domainName = domain.display_name;
         payload.domainId = domain.domain_id;
-        payload.warnings = analysis.warnings;
-        payload.metrics = analysis.metrics;
-        payload.gateOperations = analysis.gateOperations;
       } else {
         this._view.title = 'Quantum Studio';
       }
@@ -534,16 +603,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         this.logger.log('Webview postMessage failed', err);
       });
 
-      // ─── Circuit Drawer (qiskit-runner) ───────────────────────────────────
-      // Fire extraction non-blocking whenever quantum code is detected and the
-      // user is logged in (CircuitExtractorService requires a valid JWT).
-      // We debounce naturally via _doUpdate's existing 150ms debounce timer.
-      if (domain && text.trim()) {
-        const auth = AuthService.getInstance();
-        if (auth.currentUser) {
-          this._runDrawerExtraction(text).catch(() => {});
-        }
-      }
+      // Keeps the webview's active file in sync (e.g. quantum detection flips
+      // while typing, or a domain is toggled). Extraction is owned by _live.
+      this._postActiveFile();
     } catch (err) {
       this.logger.log('Sidebar update error', err);
       this._view.webview.html = this._getErrorHtml(err);
@@ -568,94 +630,6 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     return undefined;
   }
 
-  private analyzeCircuit(text: string, domain: DomainData): {
-    warnings: string[],
-    metrics: { circuits: number, gates: number, qubits: number, depth: number, tCount: number },
-    gateOperations: { name: string, qubits: number[], type: 'gate' | 'measure' | 'barrier' }[],
-    circuits?: { [name: string]: any }
-  } {
-    const warnings: string[] = [];
-    const circuitsRes: { [name: string]: any } = {};
-
-    if (domain.domain_id !== 'quantum') {
-      return { warnings, circuits: circuitsRes, metrics: { circuits: 0, gates: 0, qubits: 0, depth: 0, tCount: 0 }, gateOperations: [] };
-    }
-
-    try {
-      const interpreter = new QiskitInterpreter();
-      interpreter.run(text);
-      const parsedCircuits = interpreter.getCircuitsMap();
-
-      parsedCircuits.forEach((circ, id) => {
-        let gatesCount = 0;
-        let tCount = 0;
-        circ.gates.forEach((op: any) => {
-          if (op.type === 'gate') {
-            gatesCount++;
-            const nameLower = op.name.toLowerCase();
-            if (nameLower === 't' || nameLower === 'tdg') tCount++;
-          }
-        });
-
-        let depth = 0;
-        if (circ.qubits > 0) {
-          const wireDepths = new Array(circ.qubits).fill(0);
-          circ.gates.forEach((op: any) => {
-            let maxPrev = 0;
-            op.qubits.forEach((q: number) => {
-              if (q < wireDepths.length) maxPrev = Math.max(maxPrev, wireDepths[q]);
-            });
-            op.qubits.forEach((q: number) => {
-              if (q < wireDepths.length) wireDepths[q] = maxPrev + 1;
-            });
-          });
-          depth = Math.max(...wireDepths);
-        }
-
-        circuitsRes[circ.name] = {
-          name: circ.name,
-          qubits: circ.qubits,
-          gates: circ.gates,
-          metrics: {
-            gates: gatesCount,
-            qubits: circ.qubits,
-            depth: depth,
-            tCount: tCount
-          }
-        };
-      });
-    } catch (e) {
-      console.error('Error parsing circuits:', e);
-    }
-
-    const circuitNames = Object.keys(circuitsRes);
-    let activeName = circuitNames[circuitNames.length - 1] || '';
-    if (circuitsRes['dj']) {
-      activeName = 'dj';
-    }
-
-    const activeCirc = circuitsRes[activeName];
-    const metrics = {
-      circuits: circuitNames.length,
-      gates: activeCirc ? activeCirc.metrics.gates : 0,
-      qubits: activeCirc ? activeCirc.metrics.qubits : 0,
-      depth: activeCirc ? activeCirc.metrics.depth : 0,
-      tCount: activeCirc ? activeCirc.metrics.tCount : 0
-    };
-    const gateOperations = activeCirc ? activeCirc.gates : [];
-
-    if (metrics.depth > 50) {
-      warnings.push("Circuit depth exceeds 50. Simulation may be slow.");
-    }
-
-    return {
-      warnings,
-      circuits: circuitsRes,
-      metrics,
-      gateOperations
-    };
-  }
-
   public showDocumentation(id: string, type: 'gate' | 'lesson') {
     if (this._view) {
       this._view.show?.(true);
@@ -667,178 +641,42 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     const katexCssUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this._extensionUri, 'node_modules', 'katex', 'dist', 'katex.min.css')
     );
+    const codiconCssUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this._extensionUri, 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.css')
+    );
+    const sidebarCssUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', 'sidebar.css')
+    );
+    const mediaJs = (name: string) => webview.asWebviewUri(
+      vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', name)
+    );
 
-    // Circuit drawer assets
-    const circuitCssUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', 'circuit-viewer.css')
-    );
-    const circuitViewerJsUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', 'circuit-viewer.js')
-    );
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="${katexCssUri}">
-    <link rel="stylesheet" href="${circuitCssUri}">
-    <style>
-        :root {
-            --bg: var(--vscode-sideBar-background);
-            --fg: var(--vscode-foreground);
-            --border: var(--vscode-widget-border);
-            --accent: var(--vscode-button-background);
-            --card-bg: var(--vscode-editor-background);
-            --desc: var(--vscode-descriptionForeground);
-        }
-        * { box-sizing: border-box; }
-        body { padding: 0 12px; margin: 0; color: var(--fg); font-family: var(--vscode-font-family); background: var(--bg); font-size: 13px; width: 100%; height: 100vh; overflow: hidden; display: flex; flex-direction: column; box-sizing: border-box; }
-        .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--bg); z-index: 200; width: calc(100% + 24px); margin-left: -12px; padding: 0 12px; flex-shrink: 0; }
-        .tab { padding: 10px 12px; cursor: pointer; opacity: 0.6; font-weight: 600; font-size: 0.85em; transition: opacity 0.2s; white-space: nowrap; }
-        .tab:hover { opacity: 1; }
-        .tab.active { opacity: 1; color: var(--fg); border-bottom: 2px solid var(--accent); }
-        .tab.hidden { display: none; }
-        #account-view { padding-top: 12px; }
-        .dev-contact { margin-top: 20px; padding: 12px; background: rgba(255,255,255,0.03); border-radius: 8px; border: 1px solid var(--border); }
-        .dev-contact-title { font-size: 0.65em; text-transform: uppercase; letter-spacing: 0.8px; opacity: 0.5; margin-bottom: 8px; }
-        .dev-info { font-size: 0.85em; opacity: 0.8; line-height: 1.6; }
-        .dev-info b { color: var(--accent); }
-
-        /* AI Message Styles */
-        .msg-ai pre { background: rgba(0,0,0,0.3); padding: 10px; border-radius: 6px; overflow-x: auto; margin: 8px 0; }
-        .msg-ai code { font-family: var(--vscode-editor-font-family, monospace); background: rgba(255,255,255,0.1); padding: 2px 4px; border-radius: 4px; font-size: 0.9em; }
-        .msg-ai p { margin: 8px 0; }
-        .msg-ai ul, .msg-ai ol { padding-left: 20px; margin: 8px 0; }
-
-        /* Lock state */
-        .locked-overlay { position: absolute; top: 38px; left: 0; width: 100%; height: calc(100% - 38px); background: var(--bg); z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; text-align: center; }
-        .locked-icon { font-size: 3em; margin-bottom: 16px; opacity: 0.5; }
-        .locked-title { font-size: 1.2em; font-weight: 700; margin-bottom: 8px; }
-        .locked-desc { font-size: 0.9em; opacity: 0.6; margin-bottom: 24px; }
-
-        /* Account tab */
-        .account-card { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px 16px; }
-        .account-avatar { width: 56px; height: 56px; border-radius: 50%; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 1.6em; font-weight: 700; color: #fff; }
-        .account-name { font-weight: 700; font-size: 1em; }
-        .account-email { font-size: 0.78em; opacity: 0.6; margin-top: -8px; }
-        .auth-btn { width: 100%; border: none; padding: 10px; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 0.9em; transition: opacity 0.15s; }
-        .auth-btn:hover { opacity: 0.85; }
-        .btn-login { background: var(--accent); color: #fff; }
-        .btn-logout { background: rgba(255,80,80,0.15); color: #ff5f5f; border: 1px solid rgba(255,80,80,0.3); }
-        .auth-status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
-        .dot-on { background: #4caf50; box-shadow: 0 0 6px #4caf50; }
-        .dot-off { background: var(--desc); }
-        .auth-loading { font-size: 0.8em; opacity: 0.5; }
-        .content { padding: 12px 4px; width: 100%; flex: 1; min-height: 0; position: relative; }
-        .view { display: none; width: 100%; height: 100%; overflow-y: auto; overflow-x: hidden; padding-bottom: 24px; }
-        .view.active { display: block; }
-        #chat-view { display: none; flex-direction: column; height: 100%; overflow: hidden; }
-        #chat-view.active { display: flex; }
-
-        .card { background: var(--card-bg); border: 1px solid var(--border); padding: 14px; border-radius: 8px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.2); width: 100%; overflow: hidden; }
-        .card h2 { margin: 0 0 12px 0; font-size: 0.85em; text-transform: uppercase; color: var(--desc); font-weight: 700; }
-
-        .dashboard { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 4px; width: 100%; }
-        .metric { text-align: center; background: rgba(0,0,0,0.1); padding: 10px 2px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.02); overflow: hidden; }
-        .metric-val { display: block; font-size: 1.4em; font-weight: 700; color: var(--accent); }
-        .metric-lbl { font-size: 0.55em; text-transform: uppercase; opacity: 0.6; }
-
-        .info-msg { font-size: 0.85em; margin-bottom: 12px; opacity: 0.8; padding: 0 4px; word-wrap: break-word; }
-        .warning-item { border-left: 3px solid #ffa500; background: rgba(255,165,0,0.06); padding: 8px; margin-top: 6px; font-size: 0.82em; word-wrap: break-word; }
-
-        .roadmap-item { position: relative; padding: 10px 10px 10px 28px; margin-bottom: 6px; cursor: pointer; border-radius: 6px; background: rgba(255,255,255,0.01); border: 1px solid transparent; width: 100%; }
-        .roadmap-item:hover { background: rgba(255,255,255,0.04); border-color: var(--border); }
-        .roadmap-item::before { content: ''; position: absolute; left: 10px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--desc); }
-        .roadmap-item.completed::before { background: #4caf50; box-shadow: 0 0 6px #4caf50; }
-        .roadmap-item.locked { opacity: 0.4; cursor: not-allowed; }
-        .roadmap-item.locked::before { content: '🔒'; background: none; left: 8px; top: 12px; font-size: 0.85em; }
-        .roadmap-title { font-weight: 600; display: block; font-size: 0.9em; word-wrap: break-word; }
-        .roadmap-meta { font-size: 0.7em; opacity: 0.5; }
-
-        .gate-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; }
-        .gate-card { border: 1px solid var(--border); padding: 8px 1px; text-align: center; cursor: pointer; border-radius: 4px; background: rgba(255,255,255,0.01); overflow: hidden; }
-        .gate-card:hover { border-color: var(--accent); background: rgba(255,255,255,0.04); }
-        .gate-sym { font-size: 1.2em; font-weight: 800; color: var(--accent); display: block; margin-bottom: 2px; }
-        .gate-name { font-size: 0.55em; opacity: 0.8; display: block; word-wrap: break-word; }
-
-        #detail-view { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg); z-index: 500; padding: 16px; overflow-y: auto; overflow-x: hidden; }
-        .back-btn { margin-bottom: 16px; cursor: pointer; color: var(--accent); font-weight: 700; font-size: 0.95em; }
-        .detail-content { line-height: 1.5; font-size: 0.95em; width: 100%; word-wrap: break-word; }
-        .detail-content h1, .detail-content h2, .detail-content h3, .detail-content h4 { border-bottom: 1px solid var(--border); padding-bottom: 6px; margin-top: 18px; margin-bottom: 8px; max-width: 100%; word-wrap: break-word; line-height: 1.3; }
-        .detail-content h1 { font-size: 1.4em; }
-        .detail-content h2 { font-size: 1.2em; }
-        .detail-content h3 { font-size: 1.05em; }
-        .detail-content h4 { font-size: 0.95em; border-bottom: none; }
-        .detail-content h1:first-child, .detail-content h2:first-child, .detail-content h3:first-child { margin-top: 0; }
-        .detail-content p { margin: 0 0 10px 0; }
-        .detail-content ul, .detail-content ol { margin: 6px 0 12px 0; padding-left: 22px; }
-        .detail-content li { margin-bottom: 4px; }
-        .detail-content strong { font-weight: 700; }
-        .detail-content a { color: var(--accent); text-decoration: none; }
-        .detail-content a:hover { text-decoration: underline; }
-        .detail-content code { background: rgba(255,255,255,0.1); padding: 2px 4px; border-radius: 4px; font-family: monospace; font-size: 0.85em; }
-        .detail-content pre { background: rgba(0,0,0,0.25); padding: 10px; border-radius: 6px; overflow-x: auto; margin: 8px 0; }
-        .detail-content pre code { background: none; padding: 0; font-size: 0.85em; }
-        .complete-btn { margin-top: 20px; width: 100%; border: none; background: #4caf50; color: white; padding: 10px; border-radius: 4px; cursor: pointer; font-weight: 700; }
-
-        .exercise { margin-bottom: 12px; width: 100%; }
-        .exercise h3 { font-size: 0.95em; margin: 0 0 4px 0; word-wrap: break-word; }
-        .exercise p { font-size: 0.8em; opacity: 0.7; margin: 0 0 10px 0; word-wrap: break-word; }
-        .exercise button { width: 100%; border: none; background: var(--accent); color: white; padding: 8px; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 0.85em; }
-        .feedback { margin-top: 8px; padding: 8px; border-radius: 4px; font-size: 0.85em; word-wrap: break-word; }
-        
-        .roadmap-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-        .level-select { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 4px; font-size: 0.85em; outline: none; }
-        .section-desc { font-size: 0.8em; opacity: 0.7; margin-bottom: 12px; line-height: 1.4; padding: 0 4px; }
-        @keyframes pulse {
-            0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; }
-        }
-        .struggle-warn { color: #ffa500; margin-left: 6px; font-size: 0.9em; cursor: help; }
-        .adaptive-label { font-size: 0.75em; opacity: 0.7; display: flex; align-items: center; gap: 4px; cursor: pointer; }
-        .adaptive-label input { margin: 0; }
-        .provider-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: rgba(255,255,255,0.05); border: 1px solid var(--border); border-radius: 6px; font-size: 0.85em; margin-bottom: 7px; }
-        .chat-bubble-error { border-left: 3px solid #ff6b6b; background: rgba(255,107,107,0.08); }
-        .chat-bubble-thinking { opacity: 0.6; font-style: italic; }
-        .mini-btn { background: rgba(255,255,255,0.05); border: 1px solid var(--border); color: var(--fg); padding: 2px 8px; border-radius: 4px; font-size: 0.7em; cursor: pointer; }
-        .mini-btn:hover { background: rgba(255,255,255,0.1); }
-        
-        /* Code Block Copy Button */
-        .code-container { position: relative; margin: 8px 0; border-radius: 6px; overflow: hidden; }
-        .copy-btn { 
-            position: absolute; top: 6px; right: 6px; 
-            background: rgba(255,255,255,0.1); border: 1px solid var(--border); 
-            color: var(--fg); padding: 3px 8px; border-radius: 4px; 
-            font-size: 0.7em; cursor: pointer; opacity: 0; transition: opacity 0.2s, background 0.2s; 
-            z-index: 10; backdrop-filter: blur(4px);
-        }
-        .code-container:hover .copy-btn { opacity: 1; }
-        .copy-btn:hover { background: rgba(255,255,255,0.2); opacity: 1; }
-        .copy-btn.copied { background: #4caf50 !important; color: white !important; border-color: #4caf50 !important; opacity: 1 !important; }
-        
-        
-        .chat-msg { padding: 10px 12px; border-radius: 12px; max-width: 85%; font-size: 0.9em; line-height: 1.4; }
-        .msg-user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 2px; }
-        .msg-ai { align-self: flex-start; background: rgba(255,255,255,0.05); border: 1px solid var(--border); border-bottom-left-radius: 2px; }
-        
-        #context-preview-modal { display: none; position: fixed; top: 50px; left: 10px; right: 10px; bottom: 80px; background: var(--card-bg); border: 1px solid var(--accent); border-radius: 12px; z-index: 1000; padding: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); flex-direction: column; }
-        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-        .challenge-card { background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.1), rgba(var(--accent-rgb), 0.05)); border: 1px solid var(--accent); border-radius: 10px; padding: 12px; margin-bottom: 12px; position: relative; overflow: hidden; }
-        .challenge-card::after { content: 'DAILY'; position: absolute; top: -5px; right: -15px; background: var(--accent); color: #fff; font-size: 0.6em; padding: 10px 20px; transform: rotate(45-deg); font-weight: bold; }
-    </style>
+    <link rel="stylesheet" href="${codiconCssUri}">
+    <link rel="stylesheet" href="${sidebarCssUri}">
 </head>
 <body>
-    <div id="auth-lock" class="locked-overlay" style="display:none">
-        <div class="locked-icon">🔒</div>
-        <div class="locked-title">Sign-in Required</div>
-        <div class="locked-desc">Unlock quantum monitoring, progress syncing, and AI features by signing in to your account.</div>
-        <button class="auth-btn btn-login" onclick="switchTab('account')">Go to Settings</button>
-    </div>
-
-    <div class="tabs" id="nav-tabs">
-        <div class="tab active" data-view="monitor">Monitor</div>
-        <div class="tab" data-view="learn">Learn</div>
-        <div class="tab" data-view="chat">Chat</div>
-        <div class="tab" data-view="account">⚙️ Settings</div>
+    <div class="tabs" id="nav-tabs" role="tablist" aria-label="Quantum Studio">
+        <button class="tab active" id="tab-monitor" role="tab" aria-selected="true" aria-controls="monitor-view" data-view="monitor" title="Monitor" aria-label="Monitor">
+            <i class="codicon codicon-dashboard" aria-hidden="true"></i><span class="tab-label">Monitor</span>
+        </button>
+        <button class="tab" id="tab-canvas" role="tab" aria-selected="false" aria-controls="canvas-view" data-view="canvas" title="Canvas" aria-label="Canvas" tabindex="-1">
+            <i class="codicon codicon-circuit-board" aria-hidden="true"></i><span class="tab-label">Canvas</span>
+        </button>
+        <button class="tab" id="tab-analyze" role="tab" aria-selected="false" aria-controls="analyze-view" data-view="analyze" title="Analyze" aria-label="Analyze" tabindex="-1">
+            <i class="codicon codicon-graph" aria-hidden="true"></i><span class="tab-label">Analyze</span>
+        </button>
+        <button class="tab" id="tab-chat" role="tab" aria-selected="false" aria-controls="chat-view" data-view="chat" title="Chat" aria-label="Chat" tabindex="-1">
+            <i class="codicon codicon-comment-discussion" aria-hidden="true"></i><span class="tab-label">Chat</span>
+        </button>
+        <button class="tab" id="tab-learn" role="tab" aria-selected="false" aria-controls="learn-view" data-view="learn" title="Learn" aria-label="Learn" tabindex="-1">
+            <i class="codicon codicon-mortar-board" aria-hidden="true"></i><span class="tab-label">Learn</span>
+        </button>
     </div>
 
     <div id="detail-view">
@@ -847,70 +685,237 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         <button id="complete-btn" class="complete-btn" style="display:none">Mark as Completed</button>
     </div>
 
-    <div class="content">
-        <div id="monitor-view" class="view active">
-            <div id="detection-msg" class="info-msg">Scanning for quantum code...</div>
-            <div id="metrics-card" style="display:none">
-                <div class="card">
-                    <h2>Live Dashboard</h2>
-                    <div class="dashboard">
-                        <div class="metric"><span id="m-circuits" class="metric-val">0</span><span class="metric-lbl">Circuits</span></div>
-                        <div class="metric"><span id="m-gates" class="metric-val">0</span><span class="metric-lbl">Gates</span></div>
-                        <div class="metric"><span id="m-qubits" class="metric-val">0</span><span class="metric-lbl">Qubits</span></div>
-                    </div>
-                </div>
-                
-                <div id="circuit-section" style="display:none;margin-top:12px">
-                    <div class="card">
-                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-                            <h2>Circuit Diagram</h2>
-                            <button onclick="copyCircuit()" class="mini-btn">Copy SVG</button>
-                        </div>
-                        <div id="circuit-selector-container" style="display:none;margin-bottom:10px">
-                            <label style="font-size:0.75em;opacity:0.7;display:block;margin-bottom:4px">Select Circuit:</label>
-                            <select id="circuit-select" onchange="onCircuitSelected(this.value)" style="width:100%;background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:6px;font-size:0.85em;outline:none"></select>
-                        </div>
-                        <div id="circuit-container" style="overflow-x:auto;padding-bottom:10px;background:rgba(0,0,0,0.2);border-radius:6px;min-height:60px"></div>
-                        <div style="display:flex;gap:12px;margin-top:10px;font-size:0.75em;opacity:0.8">
-                            <span>Depth: <b id="m-depth">0</b></span>
-                            <span>T-gates: <b id="m-tcount">0</b></span>
-                        </div>
-                    </div>
+    <!-- Settings panel (spec §2.4): opened from the title-bar gear, wraps the former Settings tab. -->
+    <div id="settings-panel" class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+        <div class="panel-header">
+            <button type="button" class="link-btn" id="settings-back"><i class="codicon codicon-arrow-left" aria-hidden="true"></i> Back</button>
+            <span class="panel-title" id="settings-title">Settings</span>
+        </div>
+        <div id="account-view" class="panel-body">
+
+            <!-- ── ACCOUNT SECTION ── -->
+            <div class="card">
+                <div class="section-label">Account</div>
+
+                <!-- Checking auth -->
+                <div id="auth-checking-state" class="auth-row" style="display:flex">
+                    <div class="avatar avatar-placeholder avatar-pulse"></div>
+                    <span class="auth-checking-text">Checking authentication…</span>
                 </div>
 
-                <div id="warnings-list"></div>
-
-                <!-- ── CIRCUIT DRAWER (qiskit-runner / qc.draw text) ── -->
-                <div id="drawer-section" style="display:none">
-                    <div class="card" style="margin-top:12px">
-                        <div class="drawer-header">
-                            <h2 style="margin:0;font-size:0.85em;text-transform:uppercase;letter-spacing:0.8px;opacity:0.5">Qiskit Drawer</h2>
-                            <button id="drawer-refresh-btn" class="drawer-refresh-btn">↻ Refresh</button>
+                <!-- Signed OUT -->
+                <div id="auth-logged-out" style="display:none">
+                    <div class="auth-row auth-row-spaced">
+                        <div class="avatar avatar-placeholder">?</div>
+                        <div>
+                            <div class="auth-title">Not signed in</div>
+                            <div class="auth-sub">Sign in to unlock all features</div>
                         </div>
-                        <div id="drawer-loading" style="display:none">
-                            <div class="drawer-spinner"></div> Extracting circuits…
-                        </div>
-                        <div id="drawer-stale" style="display:none">⚠ Showing last valid circuits</div>
-                        <div id="drawer-empty" style="display:none">
-                            <span class="drawer-empty-icon">〰</span>
-                            <span class="drawer-empty-title">No circuits found</span>
-                            <span class="drawer-empty-hint">Write a Qiskit circuit to see it here.</span>
-                        </div>
-                        <div id="drawer-list"></div>
                     </div>
+                    <button class="btn-primary btn-block" onclick="doLogin()">🔑 Sign in with Keycloak</button>
                 </div>
 
+                <!-- Signed IN -->
+                <div id="auth-logged-in" style="display:none">
+                    <div class="auth-row auth-row-between">
+                        <div class="auth-row">
+                            <div id="auth-avatar" class="avatar">U</div>
+                            <div>
+                                <div id="auth-name" class="auth-title"></div>
+                                <div id="auth-email" class="auth-sub"></div>
+                            </div>
+                        </div>
+                        <div class="online-indicator">
+                            <div class="online-dot"></div> Online
+                        </div>
+                    </div>
+                    <button class="btn-danger btn-block" onclick="doLogout()">Sign out</button>
+                </div>
             </div>
 
+            <!-- ── AI API KEYS SECTION ── -->
+            <div id="apikeys-section" class="card" style="display:none">
+                <div class="apikeys-header">
+                    <div>
+                        <div class="section-label">AI API Keys</div>
+                        <div class="apikeys-sub">Keys are stored securely (hashed)</div>
+                    </div>
+                    <button id="btn-add-key" class="btn-primary" onclick="toggleAddKeyForm()">+ Add Key</button>
+                </div>
 
+                <!-- Add Key Form -->
+                <div id="add-key-form" class="add-key-form" style="display:none">
+                    <div class="add-key-title">New AI API Key</div>
+                    <div class="provider-badge">💎 Google Gemini</div>
+                    <input id="key-label" class="input" placeholder="Label (e.g. My GPT Key — optional)">
+                    <input id="key-secret" class="input" placeholder="Paste API key" type="password">
+                    <input type="text" id="key-model" class="input" placeholder="Model Name (Required, e.g. gemini-2.0-flash)" />
+                    <div class="btn-row">
+                        <button class="btn-primary" onclick="submitAddKey()">Save</button>
+                        <button class="btn-secondary" onclick="toggleAddKeyForm()">Cancel</button>
+                    </div>
+                </div>
 
+                <!-- Keys List -->
+                <div id="api-keys-list">
+                    <div class="empty-hint">No API keys yet. Click + Add Key to get started.</div>
+                </div>
+            </div>
+
+            <!-- ── DEVELOPER CONTACT ── -->
+            <div class="dev-contact">
+                <div class="dev-contact-title">Developer & Support</div>
+                <div class="dev-info">
+                    👤 <b>Anirudha Bhagwat</b><br>
+                    📧 <span class="dev-email">support@quantumstudio.dev</span><br>
+                    <div class="dev-footer">Quantum Studio v1.0 • Built with ❤️</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="content">
+        <div id="auth-lock" class="locked-overlay" style="display:none">
+            <div class="locked-icon">🔒</div>
+            <div class="locked-title">Sign-in Required</div>
+            <div class="locked-desc">Unlock quantum monitoring, progress syncing, and AI features by signing in to your account.</div>
+            <button class="auth-btn btn-login" onclick="openSettings()">Go to Settings</button>
         </div>
 
-        <div id="learn-view" class="view">
+        <div id="monitor-view" class="view active" role="tabpanel" aria-labelledby="tab-monitor">
+            <div id="monitor-empty" class="empty-state">
+                <i class="codicon codicon-dashboard" aria-hidden="true"></i>
+                <div>Open a .py file with Qiskit code to see circuit metrics here</div>
+            </div>
+            <div id="monitor-main" hidden>
+                <div class="file-header">
+                    <span id="monitor-dot" class="status-dot"></span>
+                    <span id="monitor-file" class="file-name"></span>
+                    <span id="monitor-badge" class="badge">Qiskit</span>
+                </div>
+                <div id="monitor-loading" class="status-line" hidden>
+                    <i class="codicon codicon-loading codicon-modifier-spin" aria-hidden="true"></i><span>Analyzing circuit…</span>
+                </div>
+                <div id="monitor-error" class="error-box" hidden>
+                    <div id="monitor-error-text"></div>
+                    <code id="monitor-error-hint" class="error-hint" hidden></code>
+                </div>
+                <div id="monitor-stale" class="banner-warning" hidden>
+                    <i class="codicon codicon-warning" aria-hidden="true"></i><span>Showing last valid state</span>
+                </div>
+                <div id="monitor-body" hidden>
+                    <div class="card metrics-card">
+                        <dl class="metric-list">
+                            <div class="metric-row"><dt>Qubits</dt><dd id="m-qubits"></dd></div>
+                            <div class="metric-row"><dt>Gates</dt><dd id="m-gates"></dd></div>
+                            <div class="metric-row"><dt>Depth</dt><dd id="m-depth"></dd></div>
+                            <div class="metric-row"><dt>T-Gates</dt><dd id="m-tcount"></dd></div>
+                            <div class="metric-row"><dt>2Q Gates</dt><dd id="m-twoq"></dd></div>
+                        </dl>
+                    </div>
+                    <div class="circuit-count">Circuits detected: <span id="monitor-count"></span></div>
+                    <div data-circuit-selector hidden></div>
+                    <div id="monitor-diagnostics" class="card diagnostics-card" hidden>
+                        <ul id="monitor-diagnostics-list" class="diagnostic-list"></ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="canvas-view" class="view" role="tabpanel" aria-labelledby="tab-canvas">
+            <div id="canvas-empty" class="empty-state">
+                <i class="codicon codicon-circuit-board" aria-hidden="true"></i>
+                <div>Open a .py file with Qiskit code to see your circuit here</div>
+            </div>
+            <div id="canvas-main" hidden>
+                <div data-circuit-selector hidden></div>
+                <div id="canvas-error" class="error-box" hidden>
+                    <div id="canvas-error-text"></div>
+                    <code id="canvas-error-hint" class="error-hint" hidden></code>
+                </div>
+                <div id="canvas-large" class="card large-circuit" hidden>
+                    <span id="canvas-large-text"></span>
+                    <button type="button" id="canvas-show-drawing" class="btn-secondary">
+                        <i class="codicon codicon-play" aria-hidden="true"></i><span>Show drawing</span>
+                    </button>
+                </div>
+                <div id="canvas-drawing-wrap" class="drawing" hidden>
+                    <pre id="canvas-drawing"></pre>
+                </div>
+                <div id="canvas-status" class="status-line" role="status" aria-live="polite"></div>
+                <div id="canvas-stale" class="banner-warning" hidden>
+                    <i class="codicon codicon-warning" aria-hidden="true"></i><span>Showing last valid state</span>
+                </div>
+                <div class="btn-row canvas-actions">
+                    <button type="button" id="canvas-copy" class="btn-secondary" disabled>
+                        <i class="codicon codicon-copy" aria-hidden="true"></i><span id="canvas-copy-label">Copy</span>
+                    </button>
+                    <button type="button" id="canvas-refresh" class="btn-secondary">
+                        <i class="codicon codicon-refresh" aria-hidden="true"></i><span>Refresh</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Analyze (spec §5). Session C fills #analyze-content; circuit-views.js toggles it with the empty state. -->
+        <div id="analyze-view" class="view" role="tabpanel" aria-labelledby="tab-analyze">
+            <div id="analyze-empty" class="empty-state">
+                <i class="codicon codicon-graph" aria-hidden="true"></i>
+                <div>Open a .py file with Qiskit code to use analysis tools</div>
+            </div>
+            <div id="analyze-content" hidden></div>
+        </div>
+
+        <div id="chat-view" class="view" role="tabpanel" aria-labelledby="tab-chat">
+            <div class="chat-header">
+                <div class="chat-header-row">
+                    <span id="streak-counter" class="streak">🔥 0-day streak</span>
+                    <div class="chat-toggles">
+                        <label class="adaptive-label" title="AI will only ask guiding questions">
+                            <input type="checkbox" id="socratic-toggle"> Socratic
+                        </label>
+                        <button onclick="toggleContextPreview()" class="mini-btn" id="context-chip">Context: ON</button>
+                    </div>
+                </div>
+                <div class="chat-key-row">
+                    <span class="chat-key-label">API Key:</span>
+                    <select id="chat-key-select" class="select" title="Select which API key to use for this chat">
+                        <option value="">⚙️ Default (most recent)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="chat-messages" class="chat-messages">
+                <div class="chat-welcome">
+                    👋 <b>Quantum Assistant</b> here! I'm aware of your current circuit and struggle history. How can I help you today?
+                </div>
+            </div>
+
+            <!-- Context Preview Modal -->
+            <div id="context-preview-modal">
+                <div class="modal-header">
+                    <h3>Current AI Context</h3>
+                    <button onclick="toggleContextPreview()" class="modal-close">✕</button>
+                </div>
+                <div class="modal-body">
+                    <div class="modal-label">Active Code:</div>
+                    <pre id="ctx-code" class="modal-code"></pre>
+                    <div class="modal-label">Struggle History:</div>
+                    <div id="ctx-struggle"></div>
+                </div>
+            </div>
+
+            <div class="chat-input-row">
+                <textarea id="chat-input" class="chat-textarea" placeholder="Ask about quantum gates..."></textarea>
+                <button onclick="sendChatMessage()" class="btn-primary chat-send">Send</button>
+            </div>
+        </div>
+
+        <div id="learn-view" class="view" role="tabpanel" aria-labelledby="tab-learn">
             <div class="card">
                 <div class="roadmap-header">
                     <h2>Roadmap</h2>
-                    <div style="display:flex;gap:6px;align-items:center">
+                    <div class="roadmap-controls">
                         <label class="adaptive-label">
                             <input type="checkbox" id="adaptive-toggle" onchange="updateCurriculum(window.lastMsg)"> Adaptive
                         </label>
@@ -937,164 +942,13 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div id="attempts-list"></div>
             </div>
         </div>
-
-        <div id="chat-view" class="view">
-            <div style="padding:10px;border-bottom:1px solid var(--border);background:rgba(0,0,0,0.1)">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-                    <span id="streak-counter" style="font-size:0.85em;font-weight:700">🔥 0-day streak</span>
-                    <div style="display:flex;gap:6px;align-items:center">
-                        <label class="adaptive-label" title="AI will only ask guiding questions">
-                            <input type="checkbox" id="socratic-toggle"> Socratic
-                        </label>
-                        <button onclick="toggleContextPreview()" class="mini-btn" id="context-chip">Context: ON</button>
-                    </div>
-                </div>
-                <div style="display:flex;align-items:center;gap:6px">
-                    <span style="font-size:0.72em;opacity:0.55;white-space:nowrap">API Key:</span>
-                    <select id="chat-key-select" style="flex:1;background:rgba(255,255,255,0.05);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:3px 6px;font-size:0.78em;outline:none;cursor:pointer" title="Select which API key to use for this chat">
-                        <option value="">⚙️ Default (most recent)</option>
-                    </select>
-                </div>
-            </div>
-
-            <div id="chat-messages" style="flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:12px">
-                <div style="background:rgba(255,255,255,0.03);padding:12px;border-radius:10px;font-size:0.9em;border:1px solid var(--border)">
-                    👋 <b>Quantum Assistant</b> here! I'm aware of your current circuit and struggle history. How can I help you today?
-                </div>
-            </div>
-            
-            <!-- Context Preview Modal -->
-            <div id="context-preview-modal">
-                <div class="modal-header">
-                    <h3 style="margin:0;font-size:0.9em">Current AI Context</h3>
-                    <button onclick="toggleContextPreview()" style="background:none;border:none;color:var(--fg);cursor:pointer;font-size:1.2em">✕</button>
-                </div>
-                <div style="flex:1;overflow-y:auto;font-size:0.75em;opacity:0.8">
-                    <div style="font-weight:bold;margin-bottom:4px;color:var(--accent)">Active Code:</div>
-                    <pre id="ctx-code" style="background:rgba(0,0,0,0.3);padding:8px;border-radius:4px;margin-bottom:12px;white-space:pre-wrap"></pre>
-                    <div style="font-weight:bold;margin-bottom:4px;color:var(--accent)">Struggle History:</div>
-                    <div id="ctx-struggle"></div>
-                </div>
-            </div>
-
-            <div style="display:flex;gap:6px;padding:10px;background:rgba(0,0,0,0.1);border-top:1px solid var(--border)">
-                <textarea id="chat-input" placeholder="Ask about quantum gates..." style="flex:1;background:rgba(255,255,255,0.05);border:1px solid var(--border);color:var(--fg);padding:10px;border-radius:8px;outline:none;resize:none;min-height:40px;max-height:150px;font-family:inherit;line-height:1.4;transition:border-color 0.2s;"></textarea>
-                <button onclick="sendChatMessage()" style="background:var(--accent);color:#fff;border:none;padding:0 16px;border-radius:8px;cursor:pointer;font-weight:600;align-self:flex-end;height:40px">Send</button>
-            </div>
-        </div>
-
-        <div id="account-view" class="view">
-
-            <!-- ── ACCOUNT SECTION ── -->
-            <div class="card">
-                <div style="font-size:0.65em;text-transform:uppercase;letter-spacing:0.8px;opacity:0.5;margin-bottom:10px">Account</div>
-
-                <!-- Checking auth -->
-                <div id="auth-checking-state" style="display:flex;align-items:center;gap:10px;padding:4px 0">
-                    <div style="width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,0.08);animation:pulse 1.5s infinite;flex-shrink:0"></div>
-                    <span style="opacity:0.5;font-size:0.85em">Checking authentication…</span>
-                </div>
-
-                <!-- Signed OUT -->
-                <div id="auth-logged-out" style="display:none">
-                    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
-                        <div style="width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;font-size:1em">?</div>
-                        <div>
-                            <div style="font-weight:700;font-size:0.9em">Not signed in</div>
-                            <div style="font-size:0.75em;opacity:0.5">Sign in to unlock all features</div>
-                        </div>
-                    </div>
-                    <button onclick="doLogin()" style="width:100%;background:var(--accent);color:#fff;border:none;padding:9px;border-radius:6px;cursor:pointer;font-weight:700;font-size:0.9em">🔑 Sign in with Keycloak</button>
-                </div>
-
-                <!-- Signed IN -->
-                <div id="auth-logged-in" style="display:none">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-                        <div style="display:flex;align-items:center;gap:10px">
-                            <div id="auth-avatar" style="width:32px;height:32px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;font-size:0.9em;flex-shrink:0">U</div>
-                            <div>
-                                <div id="auth-name" style="font-weight:700;font-size:0.9em"></div>
-                                <div id="auth-email" style="font-size:0.75em;opacity:0.5"></div>
-                            </div>
-                        </div>
-                        <div style="display:flex;align-items:center;gap:4px;font-size:0.72em;color:#4caf50">
-                            <div style="width:6px;height:6px;border-radius:50%;background:#4caf50;box-shadow:0 0 5px #4caf50"></div> Online
-                        </div>
-                    </div>
-                    <button onclick="doLogout()" style="width:100%;background:rgba(255,80,80,0.1);color:#ff5f5f;border:1px solid rgba(255,80,80,0.3);padding:8px;border-radius:6px;cursor:pointer;font-weight:700;font-size:0.85em">Sign out</button>
-                </div>
-            </div>
-
-            <!-- ── AI API KEYS SECTION ── -->
-            <div id="apikeys-section" class="card" style="display:none">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-                    <div>
-                        <div style="font-size:0.65em;text-transform:uppercase;letter-spacing:0.8px;opacity:0.5;margin-bottom:2px">AI API Keys</div>
-                        <div style="font-size:0.78em;opacity:0.6">Keys are stored securely (hashed)</div>
-                    </div>
-                    <button id="btn-add-key" onclick="toggleAddKeyForm()" style="background:var(--accent);color:#fff;border:none;border-radius:6px;padding:5px 12px;cursor:pointer;font-weight:700;font-size:0.8em">+ Add Key</button>
-                </div>
-
-                <!-- Add Key Form -->
-                <div id="add-key-form" style="display:none;background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px">
-                    <div style="font-size:0.75em;font-weight:700;margin-bottom:8px;opacity:0.8">New AI API Key</div>
-                    <div class="provider-badge">💎 Google Gemini</div>
-                    <input id="key-label" placeholder="Label (e.g. My GPT Key — optional)" style="width:100%;background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:7px;margin-bottom:7px;font-size:0.85em;box-sizing:border-box;outline:none">
-                    <input id="key-secret" placeholder="Paste API key" type="password" style="width:100%;background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:7px;margin-bottom:10px;font-size:0.85em;box-sizing:border-box;outline:none">
-                    <input type="text" id="key-model" placeholder="Model Name (Required, e.g. gemini-2.0-flash)" style="width:100%;background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:5px;padding:7px;margin-bottom:7px;font-size:0.85em;outline:none" />
-                    <div style="display:flex;gap:6px">
-                        <button onclick="submitAddKey()" style="flex:1;background:var(--accent);color:#fff;border:none;border-radius:5px;padding:8px;cursor:pointer;font-weight:700">Save</button>
-                        <button onclick="toggleAddKeyForm()" style="flex:1;background:transparent;color:var(--desc);border:1px solid var(--border);border-radius:5px;padding:8px;cursor:pointer">Cancel</button>
-                    </div>
-                </div>
-
-                <!-- Keys List -->
-                <div id="api-keys-list">
-                    <div style="opacity:0.4;font-style:italic;font-size:0.85em;text-align:center;padding:8px">No API keys yet. Click + Add Key to get started.</div>
-                </div>
-            </div>
-
-            <!-- ── DEVELOPER CONTACT ── -->
-            <div class="dev-contact">
-                <div class="dev-contact-title">Developer & Support</div>
-                <div class="dev-info">
-                    👤 <b>Anirudha Bhagwat</b><br>
-                    📧 <span style="opacity:0.7">support@quantumstudio.dev</span><br>
-                    <div style="font-size:0.8em;opacity:0.5;margin-top:8px">Quantum Studio v1.0 • Built with ❤️</div>
-                </div>
-            </div>
-        </div>
     </div>
 
     <script>
         const vscode = acquireVsCodeApi();
         window.vscode = vscode;
 
-        document.querySelectorAll('.tab').forEach(t => {
-            t.addEventListener('click', () => {
-                switchTab(t.dataset.view);
-            });
-        });
-
-        function switchTab(viewId) {
-            document.querySelectorAll('.tab').forEach(t2 => {
-                t2.classList.remove('active');
-                if (t2.dataset.view === viewId) t2.classList.add('active');
-            });
-            document.querySelectorAll('.view').forEach(v => {
-                v.classList.remove('active');
-                if (v.id === viewId + '-view') v.classList.add('active');
-            });
-
-            // Hide the lock overlay if we are going to the Settings (account) tab
-            const lock = document.getElementById('auth-lock');
-            if (viewId === 'account') {
-                lock.style.display = 'none';
-            } else if (window.isLoggedOut) {
-                // If logged out and going to a restricted tab, show lock
-                lock.style.display = 'flex';
-            }
-        }
+        // Tab switching, the Settings panel and compact mode live in media/tabs.js.
 
         const levelSelect = document.getElementById('level-select');
         levelSelect.addEventListener('change', () => {
@@ -1202,7 +1056,6 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
             if (msg.loggedIn) {
                 window.isLoggedOut = false;
                 lock.style.display = 'none';
-                document.querySelectorAll('.tab:not([data-view="account"])').forEach(t => t.classList.remove('hidden'));
 
                 out.style.display = 'none';
                 inn.style.display = 'block';
@@ -1215,13 +1068,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 document.getElementById('auth-email').textContent = msg.email;
             } else {
                 window.isLoggedOut = true;
-                // Only show lock if NOT on settings tab
-                const activeTab = document.querySelector('.tab.active');
-                if (activeTab && activeTab.dataset.view !== 'account') {
-                    lock.style.display = 'flex';
-                }
-                
-                document.querySelectorAll('.tab:not([data-view="account"])').forEach(t => t.classList.add('hidden'));
+                // The lock covers every tab; the Settings panel stacks above it.
+                lock.style.display = 'flex';
 
                 out.style.display = 'block';
                 inn.style.display = 'none';
@@ -1240,22 +1088,22 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                         : '—';
                     const usage = k.usage_count != null ? k.usage_count : 0;
                     const isDefault = i === 0;
-                    return \`<div style="margin-bottom:8px;padding:9px 10px;background:rgba(255,255,255,0.03);border-radius:6px;border:1px solid \${isDefault ? 'var(--accent)' : 'var(--border)'}">
-                        <div style="display:flex;justify-content:space-between;align-items:flex-start">
-                            <div style="flex:1;min-width:0">
-                                <div style="font-weight:700;font-size:0.9em;display:flex;align-items:center;gap:5px">
+                    return \`<div class="key-row\${isDefault ? ' is-default' : ''}">
+                        <div class="key-row-main">
+                            <div class="key-row-info">
+                                <div class="key-label">
                                     \${k.label}
-                                    \${isDefault ? '<span style="font-size:0.65em;background:var(--accent);color:#fff;border-radius:3px;padding:1px 5px">DEFAULT</span>' : ''}
+                                    \${isDefault ? '<span class="key-default-tag">DEFAULT</span>' : ''}
                                 </div>
-                                <div style="font-size:0.72em;opacity:0.55;margin-top:2px">
+                                <div class="key-meta">
                                     \${k.provider}\${k.model ? ' · ' + k.model : ''}
                                 </div>
-                                <div style="font-size:0.7em;opacity:0.45;margin-top:3px;display:flex;gap:10px">
+                                <div class="key-stats">
                                     <span>📅 Added: \${date}</span>
                                     <span>⚡ Used: \${usage} time\${usage !== 1 ? 's' : ''}</span>
                                 </div>
                             </div>
-                            <button onclick="deleteApiKey('\${k.id}')" title="Remove key" style="background:rgba(255,80,80,0.1);border:1px solid rgba(255,80,80,0.3);color:#ff5f5f;border-radius:4px;padding:2px 8px;cursor:pointer;font-size:0.8em;flex-shrink:0;margin-left:8px">✕</button>
+                            <button onclick="deleteApiKey('\${k.id}')" title="Remove key" class="key-delete">✕</button>
                         </div>
                     </div>\`;
                 }).join('');
@@ -1283,12 +1131,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 window.attemptMap = {};
                 msg.practiceAttempts.forEach(a => { window.attemptMap[a.exercise_id] = a; });
                 attList.innerHTML = msg.practiceAttempts.map(a => \`
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;padding:6px 8px;background:rgba(255,255,255,0.02);border-radius:4px">
+                    <div class="attempt-row">
                         <div>
-                            <span style="font-size:0.85em;font-weight:600">\${a.exercise_id}</span>
-                            <span style="font-size:0.7em;opacity:0.5;margin-left:6px">\${a.total_attempts} attempt\${a.total_attempts > 1 ? 's' : ''} · \${a.pass_count} passed</span>
+                            <span class="attempt-id">\${a.exercise_id}</span>
+                            <span class="attempt-meta">\${a.total_attempts} attempt\${a.total_attempts > 1 ? 's' : ''} · \${a.pass_count} passed</span>
                         </div>
-                        <span style="font-size:0.75em;padding:2px 8px;border-radius:10px;background:\${a.pass_count > 0 ? 'rgba(76,175,80,0.15)' : 'rgba(255,80,80,0.12)'};color:\${a.pass_count > 0 ? '#4caf50' : '#ff5f5f'}">
+                        <span class="attempt-badge \${a.pass_count > 0 ? 'passed' : 'failed'}">
                             \${a.pass_count > 0 ? '✓ Passed' : '✗ Attempted'}
                         </span>
                     </div>
@@ -1356,77 +1204,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
             try {
                 _updateUI_impl(msg);
             } catch (e) {
-                document.getElementById('detection-msg').innerText = 'JS Error in updateUI: ' + e.message + ' ' + e.stack;
-            }
-        }
-        window.allCircuits = {};
-        function onCircuitSelected(name) {
-            updateActiveCircuit(name);
-        }
-        function updateActiveCircuit(name) {
-            const circ = window.allCircuits[name];
-            if (!circ) return;
-            document.getElementById('m-gates').innerText = circ.metrics.gates || 0;
-            document.getElementById('m-qubits').innerText = circ.metrics.qubits || 0;
-            document.getElementById('m-depth').innerText = circ.metrics.depth || 0;
-            document.getElementById('m-tcount').innerText = circ.metrics.tCount || 0;
-            document.getElementById('m-circuits').innerText = Object.keys(window.allCircuits).length;
-            if (circ.gates && circ.gates.length > 0) {
-                document.getElementById('circuit-section').style.display = 'block';
-                renderCircuit(circ.gates, circ.qubits);
-            } else {
-                document.getElementById('circuit-section').style.display = 'none';
+                console.error('JS Error in updateUI', e);
             }
         }
         function _updateUI_impl(msg) {
             window.isQuantum = msg.isQuantum;
-            const detMsg = document.getElementById('detection-msg');
-            const metCard = document.getElementById('metrics-card');
-            
-            if (msg.isQuantum) {
-                detMsg.innerText = msg.domainName + ' detected.';
-                metCard.style.display = 'block';
-                
-                window.allCircuits = msg.circuits || {};
-                const selectorContainer = document.getElementById('circuit-selector-container');
-                const selector = document.getElementById('circuit-select');
-                const names = Object.keys(window.allCircuits);
-                
-                if (names.length > 1) {
-                    selector.innerHTML = names.map(name => \`<option value="\${name}">\${name}</option>\`).join('');
-                    let defaultSel = names[names.length - 1];
-                    if (window.allCircuits['dj']) {
-                        defaultSel = 'dj';
-                    }
-                    selector.value = defaultSel;
-                    selectorContainer.style.display = 'block';
-                    updateActiveCircuit(defaultSel);
-                } else {
-                    selectorContainer.style.display = 'none';
-                    document.getElementById('m-circuits').innerText = msg.metrics.circuits || 0;
-                    document.getElementById('m-gates').innerText = msg.metrics.gates || 0;
-                    document.getElementById('m-qubits').innerText = msg.metrics.qubits || 0;
-                    document.getElementById('m-depth').innerText = msg.metrics.depth || 0;
-                    document.getElementById('m-tcount').innerText = msg.metrics.tCount || 0;
-                    
-                    if (msg.gateOperations && msg.gateOperations.length > 0) {
-                        document.getElementById('circuit-section').style.display = 'block';
-                        renderCircuit(msg.gateOperations, msg.metrics.qubits);
-                    } else {
-                        document.getElementById('circuit-section').style.display = 'none';
-                    }
-                }
-                
-                const wList = document.getElementById('warnings-list');
-                wList.innerHTML = (msg.warnings || []).map(w => \`<div class="warning-item">⚠️ \${w}</div>\`).join('');
-            } else {
-                detMsg.innerText = 'Open a Python file with quantum code to enable monitoring.';
-                metCard.style.display = 'none';
-                document.getElementById('circuit-section').style.display = 'none';
-                document.getElementById('circuit-selector-container').style.display = 'none';
-                document.getElementById('warnings-list').innerHTML = '';
-            }
-
             // Always populate Learn tab content, even without a Python file open
             if (msg.curriculum) {
                 window.lastMsg = msg;
@@ -1641,175 +1423,12 @@ function showDetail(msg) {
             // Show auto-switch notification if backend switched keys
             if (msg.switchedToKey) {
                 const notice = document.createElement('div');
-                notice.style.cssText = 'font-size:0.75em;padding:6px 10px;margin:4px 0;border-radius:6px;background:rgba(255,165,0,0.12);border-left:3px solid #ffa500;color:#ffa500;';
+                notice.className = 'chat-notice';
                 notice.innerHTML = '⚡ Auto-switched to key: <b>' + msg.switchedToKey + '</b> (previous key hit rate limit)';
     const container = document.getElementById('chat-messages');
     container.appendChild(notice);
     container.scrollTop = container.scrollHeight;
   }
-}
-
-function renderCircuit(ops, numQubits) {
-  const container = document.getElementById('circuit-container');
-  if (numQubits === 0 || !ops || ops.length === 0) { container.innerHTML = ''; return; }
-
-  // ── Gate Scheduling: pack independent operations into shared time columns ──
-  const columns = []; // each column is an array of ops that can execute in parallel
-  const qubitNextFree = new Array(numQubits).fill(0); // earliest free column for each qubit
-
-  ops.forEach(op => {
-    // Find the earliest column where ALL target qubits are free
-    let earliest = 0;
-    const involvedQubits = op.qubits.length > 0 ? op.qubits : [];
-    involvedQubits.forEach(q => {
-      if (q < numQubits && qubitNextFree[q] > earliest) earliest = qubitNextFree[q];
-    });
-
-    // For multi-qubit gates, also block the range in between
-    let minQ = Math.min(...involvedQubits);
-    let maxQ = Math.max(...involvedQubits);
-    if (involvedQubits.length > 1) {
-      for (let q = minQ; q <= maxQ; q++) {
-        if (qubitNextFree[q] > earliest) earliest = qubitNextFree[q];
-      }
-    }
-
-    // Place op in the column
-    if (!columns[earliest]) columns[earliest] = [];
-    columns[earliest].push(op);
-
-    // Mark qubits as occupied past this column
-    const nextCol = earliest + 1;
-    involvedQubits.forEach(q => { if (q < numQubits) qubitNextFree[q] = nextCol; });
-    if (involvedQubits.length > 1) {
-      for (let q = minQ; q <= maxQ; q++) { qubitNextFree[q] = nextCol; }
-    }
-  });
-
-  // ── SVG Dimensions ──
-  const colWidth = 52;
-  const wireSpacing = 44;
-  const padL = 35; // left padding (for qubit labels)
-  const padR = 15;
-  const padTB = 20;
-  const totalW = padL + (columns.length * colWidth) + padR;
-  const totalH = (numQubits * wireSpacing) + (padTB * 2);
-
-  let svg = \`<svg width="\${totalW}" height="\${totalH}" xmlns="http://www.w3.org/2000/svg" style="font-family:monospace">\`;
-
-    // ── Qubit wires ──
-    for (let i = 0; i < numQubits; i++) {
-        const y = padTB + (i * wireSpacing) + (wireSpacing / 2);
-        svg += \`<line x1="\${padL}" y1="\${y}" x2="\${totalW - padR}" y2="\${y}" stroke="var(--fg)" stroke-width="1" opacity="0.25"/>\`;
-        svg += \`<text x="\${padL - 8}" y="\${y + 4}" fill="var(--fg)" font-size="10" text-anchor="end" opacity="0.55">q\${i}</text>\`;
-    }
-
-    // ── Helper: y-center for a qubit index ──
-    function qy(q) { return padTB + (q * wireSpacing) + (wireSpacing / 2); }
-
-    // ── Render each column ──
-    columns.forEach((colOps, colIdx) => {
-        const cx = padL + (colIdx * colWidth) + (colWidth / 2);
-
-        colOps.forEach(op => {
-            const nameLower = (op.name || '').toLowerCase();
-            const opType = op.type || 'gate';
-
-            // ── BARRIER ──
-            if (opType === 'barrier') {
-                const qs = op.qubits.length > 0 ? op.qubits : Array.from({length: numQubits}, (_, i) => i);
-                const yMin = qy(Math.min(...qs)) - 16;
-                const yMax = qy(Math.max(...qs)) + 16;
-                svg += \`<line x1="\${cx}" y1="\${yMin}" x2="\${cx}" y2="\${yMax}" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="4,3" opacity="0.5"/>\`;
-                return;
-            }
-
-            // ── MEASURE ──
-            if (opType === 'measure') {
-                op.qubits.forEach(q => {
-                    const y = qy(q);
-                    // Meter box
-                    svg += \`<rect x="\${cx - 15}" y="\${y - 15}" width="30" height="30" fill="var(--card-bg)" stroke="var(--fg)" stroke-width="1.2" rx="3"/>\`;
-                    // Arc
-                    svg += \`<path d="M\${cx - 8} \${y + 5} A 10 10 0 0 1 \${cx + 8} \${y + 5}" fill="none" stroke="var(--fg)" stroke-width="1.2"/>\`;
-                    // Arrow
-                    svg += \`<line x1="\${cx}" y1="\${y + 5}" x2="\${cx + 6}" y2="\${y - 8}" stroke="var(--fg)" stroke-width="1.2"/>\`;
-                    // M label
-                    svg += \`<text x="\${cx}" y="\${y + 13}" fill="var(--fg)" font-size="7" text-anchor="middle" opacity="0.5">M</text>\`;
-                });
-                return;
-            }
-
-            // ── MULTI-QUBIT GATES: CX, CZ, SWAP ──
-            if (op.qubits.length > 1) {
-                const sortedQs = [...op.qubits].sort((a, b) => a - b);
-                const yMin = qy(sortedQs[0]);
-                const yMax = qy(sortedQs[sortedQs.length - 1]);
-
-                // Vertical connecting line (drawn behind)
-                svg += \`<line x1="\${cx}" y1="\${yMin}" x2="\${cx}" y2="\${yMax}" stroke="var(--accent)" stroke-width="2"/>\`;
-
-                if (nameLower === 'cx' || nameLower === 'cnot') {
-                    // Control qubit: filled dot
-                    const yCtrl = qy(op.qubits[0]);
-                    svg += \`<circle cx="\${cx}" cy="\${yCtrl}" r="5" fill="var(--accent)"/>\`;
-                    // Target qubit: ⊕ circle
-                    const yTgt = qy(op.qubits[1]);
-                    svg += \`<circle cx="\${cx}" cy="\${yTgt}" r="10" fill="none" stroke="var(--accent)" stroke-width="2"/>\`;
-                    svg += \`<line x1="\${cx - 10}" y1="\${yTgt}" x2="\${cx + 10}" y2="\${yTgt}" stroke="var(--accent)" stroke-width="1.5"/>\`;
-                    svg += \`<line x1="\${cx}" y1="\${yTgt - 10}" x2="\${cx}" y2="\${yTgt + 10}" stroke="var(--accent)" stroke-width="1.5"/>\`;
-                } else if (nameLower === 'cz') {
-                    // Both qubits: control dots
-                    op.qubits.forEach(q => {
-                        svg += \`<circle cx="\${cx}" cy="\${qy(q)}" r="5" fill="var(--accent)"/>\`;
-                    });
-                } else if (nameLower === 'swap') {
-                    // Both qubits: × symbols
-                    op.qubits.forEach(q => {
-                        const y = qy(q);
-                        svg += \`<line x1="\${cx - 6}" y1="\${y - 6}" x2="\${cx + 6}" y2="\${y + 6}" stroke="var(--accent)" stroke-width="2"/>\`;
-                        svg += \`<line x1="\${cx + 6}" y1="\${y - 6}" x2="\${cx - 6}" y2="\${y + 6}" stroke="var(--accent)" stroke-width="2"/>\`;
-                    });
-                } else {
-                    // Generic multi-qubit gate: boxes on each qubit
-                    op.qubits.forEach(q => {
-                        const y = qy(q);
-                        svg += \`<rect x="\${cx - 16}" y="\${y - 14}" width="32" height="28" fill="var(--accent)" rx="4"/>\`;
-                        svg += \`<text x="\${cx}" y="\${y + 4}" fill="#fff" font-size="10" font-weight="bold" text-anchor="middle">\${op.name}</text>\`;
-                    });
-                }
-                return;
-            }
-
-            // ── SINGLE-QUBIT GATE ──
-            const y = qy(op.qubits[0]);
-            const label = op.name.length <= 3 ? op.name : op.name.substring(0, 3);
-            const boxW = Math.max(28, label.length * 8 + 8);
-            svg += \`<rect x="\${cx - boxW/2}" y="\${y - 14}" width="\${boxW}" height="28" fill="var(--accent)" rx="4"/>\`;
-            svg += \`<text x="\${cx}" y="\${y + 4}" fill="#fff" font-size="\${label.length > 2 ? 9 : 11}" font-weight="bold" text-anchor="middle">\${label}</text>\`;
-        });
-    });
-
-    svg += '</svg>';
-    container.innerHTML = svg;
-    window.currentCircuitSvg = svg;
-}
-
-function copyCircuit() {
-    if (window.currentCircuitSvg) {
-        const text = window.currentCircuitSvg;
-        const temp = document.createElement('textarea');
-        document.body.appendChild(temp);
-        temp.value = text;
-        temp.select();
-        document.execCommand('copy');
-        document.body.removeChild(temp);
-        // Visual feedback
-        const btn = document.querySelector('.mini-btn');
-        const old = btn.innerText;
-        btn.innerText = 'Copied!';
-        setTimeout(() => btn.innerText = old, 1500);
-    }
 }
 
 function copyCode(btn) {
@@ -1847,500 +1466,20 @@ if (chatInput) {
     });
 }
 
-vscode.postMessage({ type: 'ready' });
+// Post 'ready' only after tabs.js / circuit-views.js / analyze.js have run,
+// so their message listeners exist before the host starts sending.
+window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 'ready' }));
 </script>
-  <script src="${circuitViewerJsUri}"></script>
+  <script src="${mediaJs('tabs.js')}"></script>
+  <script src="${mediaJs('circuit-views.js')}"></script>
+  <script src="${mediaJs('analyze.js')}"></script>
   </body>
   </html>`;
   }
 
   public dispose(): void {
+    this._live.dispose();
+    this._analyzeRequests.forEach(c => c.abort());
+    this._analyzeRequests.clear();
   }
 }
-
-class QiskitInterpreter {
-  private env = new Map<string, any>();
-  private functions = new Map<string, { params: string[], bodyLines: string[] }>();
-  private circuits = new Map<string, { name: string, qubits: number, gates: any[] }>();
-  private scopePrefix = "";
-  private nextRegisterOffset = 0;
-
-  public run(code: string) {
-    const lines = code.split(/\r?\n/);
-    let i = 0;
-    while (i < lines.length) {
-      let line = lines[i];
-      let trimmed = line.trim();
-
-      if (!trimmed || trimmed.startsWith('#')) {
-        i++;
-        continue;
-      }
-
-      if (trimmed.startsWith('def ')) {
-        const defMatch = /^def\s+(\w+)\(([^)]*)\)\s*:/.exec(trimmed);
-        if (defMatch) {
-          const funcName = defMatch[1];
-          const params = defMatch[2].split(',').map(s => s.trim()).filter(s => s);
-          const bodyLines: string[] = [];
-
-          let j = i + 1;
-          while (j < lines.length) {
-            const nextLine = lines[j];
-            const nextTrimmed = nextLine.trim();
-            if (!nextTrimmed) {
-              j++;
-              continue;
-            }
-            const matchIndent = /^\s*/.exec(nextLine);
-            const curIndent = matchIndent ? matchIndent[0].length : 0;
-            if (curIndent === 0) {
-              break;
-            }
-            bodyLines.push(nextLine);
-            j++;
-          }
-          this.functions.set(funcName, { params, bodyLines });
-          i = j;
-          continue;
-        }
-      }
-
-      if (trimmed.startsWith('for ')) {
-        const loopMatch = /^for\s+(\w+)\s+in\s+([^:]+):/.exec(trimmed);
-        if (loopMatch) {
-          const loopVar = loopMatch[1];
-          const iterableExpr = loopMatch[2].trim();
-
-          const bodyLines: string[] = [];
-          let j = i + 1;
-          while (j < lines.length) {
-            const nextLine = lines[j];
-            const nextTrimmed = nextLine.trim();
-            if (!nextTrimmed) {
-              j++;
-              continue;
-            }
-            const matchIndent = /^\s*/.exec(nextLine);
-            const curIndent = matchIndent ? matchIndent[0].length : 0;
-            if (curIndent === 0) break;
-            bodyLines.push(nextLine);
-            j++;
-          }
-
-          const iterableVal = this.evalExpr(iterableExpr);
-          if (Array.isArray(iterableVal)) {
-            for (const val of iterableVal) {
-              const subEnv = new Map(this.env);
-              subEnv.set(loopVar, val);
-              const subInterpreter = new QiskitInterpreter();
-              subInterpreter.env = subEnv;
-              subInterpreter.functions = this.functions;
-              subInterpreter.circuits = this.circuits;
-              subInterpreter.scopePrefix = this.scopePrefix;
-              subInterpreter.nextRegisterOffset = this.nextRegisterOffset;
-
-              subInterpreter.runLines(bodyLines);
-              this.nextRegisterOffset = subInterpreter.nextRegisterOffset;
-            }
-          }
-          i = j;
-          continue;
-        }
-      }
-
-      this.executeLine(trimmed);
-      i++;
-    }
-  }
-
-  private runLines(lines: string[]) {
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#')) {
-        i++;
-        continue;
-      }
-      if (trimmed.startsWith('for ')) {
-        const loopMatch = /^for\s+(\w+)\s+in\s+([^:]+):/.exec(trimmed);
-        if (loopMatch) {
-          const loopVar = loopMatch[1];
-          const iterableExpr = loopMatch[2].trim();
-          const bodyLines: string[] = [];
-          let j = i + 1;
-          while (j < lines.length) {
-            const nextLine = lines[j];
-            const nextTrimmed = nextLine.trim();
-            if (!nextTrimmed) {
-              j++;
-              continue;
-            }
-            const matchIndent = /^\s*/.exec(nextLine);
-            const curIndent = matchIndent ? matchIndent[0].length : 0;
-            if (curIndent <= (line.length - trimmed.length)) break;
-            bodyLines.push(nextLine);
-            j++;
-          }
-          const iterableVal = this.evalExpr(iterableExpr);
-          if (Array.isArray(iterableVal)) {
-            for (const val of iterableVal) {
-              const subEnv = new Map(this.env);
-              subEnv.set(loopVar, val);
-              const subInterpreter = new QiskitInterpreter();
-              subInterpreter.env = subEnv;
-              subInterpreter.functions = this.functions;
-              subInterpreter.circuits = this.circuits;
-              subInterpreter.scopePrefix = this.scopePrefix;
-              subInterpreter.nextRegisterOffset = this.nextRegisterOffset;
-              subInterpreter.runLines(bodyLines);
-              this.nextRegisterOffset = subInterpreter.nextRegisterOffset;
-            }
-          }
-          i = j;
-          continue;
-        }
-      }
-      this.executeLine(trimmed);
-      i++;
-    }
-  }
-
-  private executeLine(line: string) {
-    if (line.includes('=')) {
-      const eqIdx = line.indexOf('=');
-      const left = line.substring(0, eqIdx).trim();
-      const right = line.substring(eqIdx + 1).trim();
-
-      if (left.includes('.')) {
-        const dotIdx = left.indexOf('.');
-        const objName = left.substring(0, dotIdx).trim();
-        const propName = left.substring(dotIdx + 1).trim();
-        const obj = this.env.get(objName);
-        if (obj) {
-          obj[propName] = this.evalExpr(right);
-        }
-        return;
-      }
-
-      if (right.startsWith('QuantumRegister(')) {
-        const regMatch = /^QuantumRegister\((\d+)/.exec(right);
-        if (regMatch) {
-          const size = parseInt(regMatch[1]);
-          const offset = this.nextRegisterOffset;
-          this.nextRegisterOffset += size;
-          this.env.set(left, { type: 'register', size: size, offset: offset });
-          return;
-        }
-      }
-
-      if (right.startsWith('ClassicalRegister(')) {
-        const regMatch = /^ClassicalRegister\((\d+)/.exec(right);
-        if (regMatch) {
-          const size = parseInt(regMatch[1]);
-          this.env.set(left, { type: 'cregister', size: size });
-          return;
-        }
-      }
-
-      if (right.startsWith('QuantumCircuit(')) {
-        const argsMatch = /^QuantumCircuit\(([^)]*)\)/.exec(right);
-        if (argsMatch) {
-          const args = argsMatch[1].split(',').map(s => s.trim()).filter(s => s);
-          let totalQubits = 0;
-          this.nextRegisterOffset = 0;
-
-          const circuitId = this.scopePrefix ? `${this.scopePrefix}${left}` : left;
-          let displayName = this.scopePrefix ? `${left} (in ${this.scopePrefix.slice(0, -1)})` : left;
-
-          for (const arg of args) {
-            if (arg.includes('name=')) {
-              const nameMatch = /name\s*=\s*(["'])(.*?)\1/.exec(arg);
-              if (nameMatch) {
-                displayName = nameMatch[2];
-              }
-            } else {
-              const val = this.evalExpr(arg);
-              if (typeof val === 'number') {
-                totalQubits += val;
-              } else if (val && val.type === 'register') {
-                totalQubits += val.size;
-              }
-            }
-          }
-
-          this.circuits.set(circuitId, {
-            name: displayName,
-            qubits: totalQubits || 1,
-            gates: []
-          });
-          this.env.set(left, { type: 'circuit', id: circuitId });
-          return;
-        }
-      }
-
-      const val = this.evalExpr(right);
-      this.env.set(left, val);
-      return;
-    }
-
-    const methodMatch = /^(\w+)\.(\w+)\(([^)]*)\)$/.exec(line);
-    if (methodMatch) {
-      const varName = methodMatch[1];
-      const methodName = methodMatch[2];
-      const argsStr = methodMatch[3];
-
-      const varVal = this.env.get(varName);
-      if (varVal && varVal.type === 'circuit') {
-        const circ = this.circuits.get(varVal.id);
-        if (circ) {
-          this.applyGateToCircuit(circ, methodName, argsStr);
-        }
-      }
-    }
-  }
-
-  private applyGateToCircuit(circ: any, methodName: string, argsStr: string) {
-    const methodNameLower = methodName.toLowerCase();
-    if (['draw', 'print'].includes(methodNameLower)) return;
-
-    if (methodNameLower === 'to_gate' || methodNameLower === 'to_instruction') {
-      return;
-    }
-
-    const args = argsStr.split(',').map(s => s.trim()).filter(s => s);
-    const resolvedQubits: number[] = [];
-
-    if (methodNameLower === 'append' || methodNameLower === 'compose') {
-      const gateExpr = args[0];
-      const qubitsExpr = args[1];
-      const gateVal = this.evalExpr(gateExpr);
-      const qubitsVal = this.evalExpr(qubitsExpr);
-
-      let gateName = "Custom Gate";
-      let subGates: any[] = [];
-      if (gateVal && gateVal.type === 'gate') {
-        gateName = gateVal.name;
-        subGates = gateVal.gates || [];
-      } else if (typeof gateExpr === 'string') {
-        gateName = gateExpr.replace(/['"]/g, '');
-      } else if (gateVal && typeof gateVal === 'object' && gateVal.name) {
-        gateName = gateVal.name;
-      }
-
-      let targetQubits: number[] = [];
-      if (Array.isArray(qubitsVal)) {
-        targetQubits = qubitsVal.filter(x => typeof x === 'number');
-      } else if (typeof qubitsVal === 'number') {
-        targetQubits = [qubitsVal];
-      } else if (qubitsVal && qubitsVal.type === 'register') {
-        for (let idx = 0; idx < qubitsVal.size; idx++) {
-          targetQubits.push(qubitsVal.offset + idx);
-        }
-      }
-
-      circ.gates.push({
-        name: gateName,
-        qubits: targetQubits,
-        type: 'gate',
-        subGates: subGates
-      });
-      return;
-    }
-
-    args.forEach(arg => {
-      const val = this.evalExpr(arg);
-      if (typeof val === 'number') {
-        resolvedQubits.push(val);
-      } else if (val && val.type === 'register') {
-        for (let idx = 0; idx < val.size; idx++) {
-          resolvedQubits.push(val.offset + idx);
-        }
-      } else if (Array.isArray(val)) {
-        val.forEach(x => {
-          if (typeof x === 'number') resolvedQubits.push(x);
-        });
-      }
-    });
-
-    let opType: 'gate' | 'measure' | 'barrier' = 'gate';
-    if (methodNameLower === 'measure') {
-      opType = 'measure';
-      if (resolvedQubits.length === 0) {
-        for (let i = 0; i < circ.qubits; i++) resolvedQubits.push(i);
-      }
-    } else if (methodNameLower === 'barrier') {
-      opType = 'barrier';
-      if (resolvedQubits.length === 0) {
-        for (let i = 0; i < circ.qubits; i++) resolvedQubits.push(i);
-      }
-    }
-
-    const singleQubitGates = ['h', 'x', 'y', 'z', 't', 's', 'tdg', 'sdg', 'id'];
-    if (singleQubitGates.includes(methodNameLower) && resolvedQubits.length > 1) {
-      resolvedQubits.forEach(q => {
-        circ.gates.push({
-          name: methodName,
-          qubits: [q],
-          type: opType
-        });
-      });
-      return;
-    }
-
-    circ.gates.push({
-      name: methodName,
-      qubits: resolvedQubits,
-      type: opType
-    });
-  }
-
-  private evalExpr(expr: string): any {
-    expr = expr.trim();
-    if (!expr) return undefined;
-
-    if (/^\d+$/.test(expr)) {
-      return parseInt(expr);
-    }
-
-    const regIndexMatch = /^(\w+)\[([^\]]+)\]$/.exec(expr);
-    if (regIndexMatch) {
-      const regName = regIndexMatch[1];
-      const indexExpr = regIndexMatch[2];
-      const idx = this.evalExpr(indexExpr);
-      const reg = this.env.get(regName);
-      if (reg && reg.type === 'register') {
-        const offset = reg.offset || 0;
-        return offset + idx;
-      }
-      if (typeof idx === 'number') {
-        return idx;
-      }
-    }
-
-    if (expr.startsWith('[') && expr.endsWith(']')) {
-      const inner = expr.substring(1, expr.length - 1);
-      return inner.split(',').map(s => this.evalExpr(s));
-    }
-
-    if (expr.startsWith('range(')) {
-      const match = /^range\(([^)]*)\)$/.exec(expr);
-      if (match) {
-        const args = match[1].split(',').map(s => s.trim());
-        if (args.length === 1) {
-          const limit = this.evalExpr(args[0]);
-          if (typeof limit === 'number') {
-            const arr = [];
-            for (let i = 0; i < limit; i++) arr.push(i);
-            return arr;
-          }
-        } else if (args.length === 2) {
-          const start = this.evalExpr(args[0]);
-          const end = this.evalExpr(args[1]);
-          if (typeof start === 'number' && typeof end === 'number') {
-            const arr = [];
-            for (let i = start; i < end; i++) arr.push(i);
-            return arr;
-          }
-        }
-      }
-    }
-
-    if (expr.includes('+')) {
-      const parts = expr.split('+');
-      let sum = 0;
-      for (const p of parts) {
-        const val = this.evalExpr(p);
-        if (typeof val === 'number') sum += val;
-      }
-      return sum;
-    }
-    if (expr.includes('-')) {
-      const parts = expr.split('-');
-      let diff = this.evalExpr(parts[0]);
-      if (typeof diff === 'number') {
-        for (let i = 1; i < parts.length; i++) {
-          const val = this.evalExpr(parts[i]);
-          if (typeof val === 'number') diff -= val;
-        }
-        return diff;
-      }
-    }
-
-    if (this.env.has(expr)) {
-      return this.env.get(expr);
-    }
-
-    const funcMatch = /^(\w+)\(([^)]*)\)$/.exec(expr);
-    if (funcMatch) {
-      const funcName = funcMatch[1];
-      const argsStr = funcMatch[2];
-      const func = this.functions.get(funcName);
-      if (func) {
-        const args = argsStr.split(',').map(s => s.trim()).filter(s => s).map(s => this.evalExpr(s));
-
-        const subEnv = new Map<string, any>();
-        func.params.forEach((param, idx) => {
-          subEnv.set(param, args[idx]);
-        });
-
-        const subInterpreter = new QiskitInterpreter();
-        subInterpreter.env = subEnv;
-        subInterpreter.functions = this.functions;
-        subInterpreter.circuits = this.circuits;
-        subInterpreter.scopePrefix = this.scopePrefix ? `${this.scopePrefix}${funcName}.` : `${funcName}.`;
-        subInterpreter.nextRegisterOffset = 0;
-
-        let retVal: any = undefined;
-        for (let idx = 0; idx < func.bodyLines.length; idx++) {
-          const line = func.bodyLines[idx].trim();
-          if (line.startsWith('return ')) {
-            const retExpr = line.substring(7).trim();
-            retVal = subInterpreter.evalExpr(retExpr);
-            break;
-          }
-          subInterpreter.executeLine(line);
-        }
-
-        if (retVal && retVal.type === 'circuit') {
-          const c = this.circuits.get(retVal.id);
-          return {
-            type: 'gate',
-            name: retVal.name || funcName,
-            gates: c ? c.gates : []
-          };
-        }
-        return retVal;
-      }
-    }
-
-    const methodMatch = /^(\w+)\.(\w+)\(([^)]*)\)$/.exec(expr);
-    if (methodMatch) {
-      const varName = methodMatch[1];
-      const methodName = methodMatch[2];
-      const varVal = this.env.get(varName);
-      if (varVal && varVal.type === 'circuit') {
-        const c = this.circuits.get(varVal.id);
-        if (methodName === 'to_gate' || methodName === 'to_instruction') {
-          return {
-            type: 'gate',
-            name: varVal.id,
-            gates: c ? c.gates : []
-          };
-        }
-      }
-    }
-
-    if ((expr.startsWith('"') && expr.endsWith('"')) || (expr.startsWith("'") && expr.endsWith("'"))) {
-      return expr.substring(1, expr.length - 1);
-    }
-
-    return expr;
-  }
-
-  public getCircuitsMap() {
-    return this.circuits;
-  }
-}
-

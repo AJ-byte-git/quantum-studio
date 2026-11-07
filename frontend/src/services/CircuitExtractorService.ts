@@ -1,10 +1,8 @@
-import * as vscode from 'vscode';
-import * as path from 'path';
-import { exec } from 'child_process';
 import { AuthService } from './AuthService';
 
 // ─── Public Interfaces ────────────────────────────────────────────────────────
 
+/** One circuit from `POST /api/circuit/extract` (spec §12.3). */
 export interface CircuitMetadata {
     /** Name of the Python variable holding the QuantumCircuit object. */
     name: string;
@@ -14,184 +12,205 @@ export interface CircuitMetadata {
     textDraw: string | null;
     /** Total number of qubits in the circuit. */
     num_qubits: number;
-    /** Gate count (measures and barriers excluded). */
+    /** Operations excluding measure, barrier, reset and delay. */
     num_gates: number;
     /** Source framework — Qiskit for MVP; Cirq is architecturally reserved. */
     framework: 'qiskit' | 'cirq';
+    /** `qc.depth()`. */
+    depth: number;
+    /** Count of `t` + `tdg`. */
+    tCount: number;
+    /** Operations on exactly 2 qubits, excluding barriers. */
+    twoQubitGates: number;
+    /** `qc.num_clbits`. */
+    numClbits: number;
+    /** Indices of qubits touched by no operation (barriers ignored). */
+    unusedQubits: number[];
+    /** Any `measure` present. */
+    hasMeasurements: boolean;
+    /** `qc.count_ops()` as `{ name: count }`. */
+    ops: Record<string, number>;
 }
 
 export interface ExtractionResult {
     success: boolean;
     circuits: CircuitMetadata[];
     error: string | null;
+    /** Machine-readable error code (spec §12.2, or a client-side code below). */
+    code?: string;
+    /** True when the caller's AbortSignal fired (user cancel or superseded request). */
+    cancelled?: boolean;
 }
 
-// ─── Auto-Render Thresholds ───────────────────────────────────────────────────
+export type AnalyzeOp = 'simulate' | 'statevector' | 'noise' | 'optimize';
+export const ANALYZE_OPS: readonly AnalyzeOp[] = ['simulate', 'statevector', 'noise', 'optimize'];
 
-const DEFAULT_MAX_QUBITS = 25;
-const DEFAULT_MAX_GATES  = 100;
+export interface AnalyzeMeta {
+    elapsedMs: number;
+    qiskit: string;
+    aer: string;
+}
+
+export interface AnalyzeResult {
+    success: boolean;
+    circuit?: string;
+    result?: unknown;
+    meta?: AnalyzeMeta;
+    error?: string;
+    code?: string;
+    cancelled?: boolean;
+}
+
+/**
+ * Error codes produced by the extension itself, in addition to the backend
+ * codes of spec §12.2.
+ */
+export const CLIENT_ERROR_CODES = {
+    notAuthenticated: 'NOT_AUTHENTICATED',
+    backendUnavailable: 'BACKEND_UNAVAILABLE',
+    clientTimeout: 'CLIENT_TIMEOUT',
+    invalidResponse: 'INVALID_RESPONSE',
+    httpError: 'HTTP_ERROR',
+} as const;
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const BACKEND_URL = 'http://localhost:3000';
+/** Extension → backend timeouts (spec §12.8). */
+const EXTRACT_TIMEOUT_MS = 10_000;
+const ANALYZE_TIMEOUT_MS = 30_000;
+
+type PostOutcome<T> =
+    | { kind: 'ok'; data: T }
+    | { kind: 'cancelled' }
+    | { kind: 'error'; error: string; code: string; status?: number };
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 /**
- * Wraps the backend circuit extraction API so TypeScript code can:
- *   1. Execute user Python code in an isolated subprocess on the backend Docker container.
- *   2. Receive a structured JSON result describing each QuantumCircuit found.
- *   3. Decide which circuits auto-render vs. require a manual button.
+ * Client for the backend circuit endpoints (`/api/circuit/*`, spec §12).
+ * The backend runs the user's Python code in the qiskit-runner sandbox.
  */
 export class CircuitExtractorService {
 
-    /** Absolute path to the bundled Python helper script. */
-    private readonly pythonScriptPath: string;
-
-    /**
-     * @param context     Extension context (used to locate `circuit_extractor.py`).
-     * @param pythonPath  Resolved interpreter path from `PythonPathResolver`.
-     *                    Defaults to `"python3"` so existing call-sites compile,
-                     *                    but in practice always injected from workspaceState.
-     */
-    constructor(
-        private readonly context: vscode.ExtensionContext,
-        private readonly pythonPath: string = 'python3'
-    ) {
-        this.pythonScriptPath = path.join(
-            context.extensionPath,
-            'python',
-            'circuit_extractor.py'
-        );
+    /** `POST /api/circuit/extract`: every QuantumCircuit in `code`, with metrics. */
+    async extractCircuits(code: string, signal?: AbortSignal): Promise<ExtractionResult> {
+        const out = await this.postJson<ExtractionResult>('/api/circuit/extract', { code }, { signal, timeoutMs: EXTRACT_TIMEOUT_MS });
+        if (out.kind === 'cancelled') {
+            return { success: false, circuits: [], error: null, cancelled: true };
+        }
+        if (out.kind === 'error') {
+            return { success: false, circuits: [], error: out.error, code: out.code };
+        }
+        const data = out.data;
+        if (!data || !Array.isArray(data.circuits)) {
+            return { success: false, circuits: [], error: 'Unexpected response from the circuit extractor.', code: CLIENT_ERROR_CODES.invalidResponse };
+        }
+        if (data.success === false) {
+            return { success: false, circuits: [], error: data.error || 'Circuit extraction failed.', code: data.code };
+        }
+        return { success: true, circuits: data.circuits, error: null };
     }
 
-    // ── Public API ────────────────────────────────────────────────────────────
-
-    /**
-     * Sends the Python source code to the backend's `/api/circuit/extract` endpoint
-     * to extract circuits using the backend Qiskit runner container.
-     *
-     * @param code  Full text of the Python file currently open in the editor.
-     */
-    async extractCircuits(code: string): Promise<ExtractionResult> {
-        const auth = AuthService.getInstance();
-        const token = (auth as any)._token as string | null;
-        if (!token) {
+    /** `POST /api/circuit/<op>` (spec §12.4–§12.7). `payload` holds code, circuit and the op's params. */
+    async analyze(op: AnalyzeOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> {
+        const out = await this.postJson<AnalyzeResult>(`/api/circuit/${op}`, payload, { signal, timeoutMs: ANALYZE_TIMEOUT_MS });
+        if (out.kind === 'cancelled') {
+            return { success: false, cancelled: true };
+        }
+        if (out.kind === 'error') {
+            return { success: false, error: out.error, code: out.code };
+        }
+        const data = out.data;
+        if (!data || data.success !== true) {
             return {
                 success: false,
-                circuits: [],
-                error: 'Not authenticated. Please log in first.',
+                error: data?.error || 'Unexpected response from the analysis endpoint.',
+                code: data?.code || CLIENT_ERROR_CODES.invalidResponse,
             };
         }
+        return { success: true, circuit: data.circuit, result: data.result, meta: data.meta };
+    }
 
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'Authorization': `Bearer ${token}`,
-        };
+    // ── Transport ─────────────────────────────────────────────────────────────
 
-        const bodyObj = { code };
-        const body = JSON.stringify(bodyObj);
+    /**
+     * POSTs JSON to the backend. Never throws: returns `ok`, `cancelled` (the
+     * caller's signal fired) or `error` (HTTP error envelope, timeout, network).
+     */
+    private async postJson<T>(
+        urlPath: string,
+        body: unknown,
+        { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number }
+    ): Promise<PostOutcome<T>> {
+        const token = (AuthService.getInstance() as any)._token as string | null;
+        if (!token) {
+            return { kind: 'error', error: 'Not authenticated. Please sign in first.', code: CLIENT_ERROR_CODES.notAuthenticated };
+        }
+        if (signal?.aborted) {
+            return { kind: 'cancelled' };
+        }
 
-        return new Promise<ExtractionResult>((resolve) => {
-            const http = require('http');
-            const req = http.request(
-                {
-                    hostname: 'localhost',
-                    port: 3000,
-                    path: '/api/circuit/extract',
-                    method: 'POST',
-                    headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
-                    timeout: 8000, // 8 seconds timeout
+        const timeoutSignal = AbortSignal.timeout(timeoutMs);
+        const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+        try {
+            const res = await fetch(`${BACKEND_URL}${urlPath}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'Authorization': `Bearer ${token}`,
                 },
-                (res: any) => {
-                    let data = '';
-                    res.on('data', (c: any) => data += c);
-                    res.on('end', () => {
-                        if (res.statusCode >= 200 && res.statusCode < 300) {
-                            try {
-                                const parsed = JSON.parse(data) as ExtractionResult;
-                                resolve(parsed);
-                            } catch (err) {
-                                resolve({
-                                    success: false,
-                                    circuits: [],
-                                    error: `Failed to parse circuit extraction response: ${(err as Error).message}`,
-                                });
-                            }
-                        } else {
-                            let serverMsg = '';
-                            try {
-                                const parsed = JSON.parse(data);
-                                serverMsg = parsed.error || parsed.message || '';
-                            } catch { /* ignore */ }
-
-                            resolve({
-                                success: false,
-                                circuits: [],
-                                error: serverMsg || `Circuit extraction failed (HTTP ${res.statusCode})`,
-                            });
-                        }
-                    });
-                }
-            );
-
-            req.on('error', (err: any) => {
-                resolve({
-                    success: false,
-                    circuits: [],
-                    error: `Network error connecting to Quantum Studio backend: ${err.message || 'Unknown error'}`,
-                });
+                body: JSON.stringify(body),
+                signal: combined,
             });
 
-            req.on('timeout', () => {
-                req.destroy();
-                resolve({
-                    success: false,
-                    circuits: [],
-                    error: 'Circuit extraction timed out (Quantum Studio backend was slow to respond).',
-                });
-            });
+            const text = await res.text();
+            let parsed: any;
+            try {
+                parsed = text ? JSON.parse(text) : undefined;
+            } catch {
+                parsed = undefined;
+            }
 
-            req.write(body);
-            req.end();
-        });
-    }
-
-    /**
-     * Returns the Python interpreter path currently in use.
-     * Shown in the UI status badge so the user knows which venv is active.
-     */
-    get resolvedPythonPath(): string {
-        return this.pythonPath;
-    }
-
-    /**
-     * Lightweight framework detection via regex — does NOT spawn a subprocess.
-     * Used by the UI to show targeted install guidance.
-     */
-    detectFramework(code: string): 'qiskit' | 'cirq' | 'unknown' {
-        if (/from qiskit\b|import qiskit\b/.test(code)) return 'qiskit';
-        if (/from cirq\b|import cirq\b/.test(code))    return 'cirq';
-        return 'unknown';
-    }
-
-    // ── Auto-Render Helpers ───────────────────────────────────────────────────
-
-    /**
-     * Returns `true` when the circuit is small enough to auto-render without
-     * impacting sidebar performance. Thresholds read from VS Code settings.
-     */
-    shouldAutoRender(circuit: CircuitMetadata): boolean {
-        const config     = vscode.workspace.getConfiguration('quantumStudio.circuitViewer');
-        const maxQubits  = config.get<number>('maxQubits') ?? DEFAULT_MAX_QUBITS;
-        const maxGates   = config.get<number>('maxGates')  ?? DEFAULT_MAX_GATES;
-        return circuit.num_qubits <= maxQubits && circuit.num_gates <= maxGates;
-    }
-
-    /** Returns only the circuits that should auto-render. */
-    getAutoRenderableCircuits(circuits: CircuitMetadata[]): CircuitMetadata[] {
-        return circuits.filter(c => this.shouldAutoRender(c));
-    }
-
-    /** Returns only the circuits that require the manual "Render" button. */
-    getManualRenderCircuits(circuits: CircuitMetadata[]): CircuitMetadata[] {
-        return circuits.filter(c => !this.shouldAutoRender(c));
+            // Missing or expired token (spec §12.2): keycloak-connect answers 403
+            // with a plain-text "Access denied"; treat 401 and 403 as signed out.
+            if (res.status === 401 || res.status === 403) {
+                return {
+                    kind: 'error',
+                    error: 'Your session has expired. Please sign in again.',
+                    code: CLIENT_ERROR_CODES.notAuthenticated,
+                    status: res.status,
+                };
+            }
+            if (!res.ok) {
+                const code = (parsed && typeof parsed.code === 'string' && parsed.code) || CLIENT_ERROR_CODES.httpError;
+                const error = (parsed && (parsed.error || parsed.message)) || `Request failed (HTTP ${res.status}).`;
+                return { kind: 'error', error: String(error), code, status: res.status };
+            }
+            if (parsed === undefined) {
+                return { kind: 'error', error: 'The backend returned an invalid response.', code: CLIENT_ERROR_CODES.invalidResponse, status: res.status };
+            }
+            return { kind: 'ok', data: parsed as T };
+        } catch (err: any) {
+            // The caller's signal takes precedence: a user cancel is not an error.
+            if (signal?.aborted) {
+                return { kind: 'cancelled' };
+            }
+            if (timeoutSignal.aborted) {
+                return {
+                    kind: 'error',
+                    error: `The Quantum Studio backend did not respond within ${Math.round(timeoutMs / 1000)}s.`,
+                    code: CLIENT_ERROR_CODES.clientTimeout,
+                };
+            }
+            const cause = err?.cause?.code || err?.cause?.message || err?.message || 'unknown error';
+            return {
+                kind: 'error',
+                error: `Cannot reach the Quantum Studio backend at ${BACKEND_URL} (${cause}).`,
+                code: CLIENT_ERROR_CODES.backendUnavailable,
+            };
+        }
     }
 }

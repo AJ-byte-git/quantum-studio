@@ -86,15 +86,17 @@ export async function activate(context: vscode.ExtensionContext) {
 	};
 
 	// ── Event Listeners (debounced via provider + status bar) ──
-	vscode.window.onDidChangeActiveTextEditor(() => {
+	vscode.window.onDidChangeActiveTextEditor(editor => {
 		updateStatusBar();
 		provider.updateDetection();
+		provider.onActiveEditorChanged(editor);
 	}, null, context.subscriptions);
 
 	vscode.workspace.onDidChangeTextDocument(e => {
 		if (e.document === vscode.window.activeTextEditor?.document) {
 			updateStatusBar();
 			provider.updateDetection();
+			provider.onDocumentChanged(e.document);
 		}
 	}, null, context.subscriptions);
 
@@ -174,12 +176,20 @@ export async function activate(context: vscode.ExtensionContext) {
 			}, 'logout command');
 		}),
 
+		// Title-bar gear + Command Palette "Quantum Studio: Open Settings" (spec §2.4)
+		vscode.commands.registerCommand('quantum-studio.openSettings', () => {
+			provider.showSettings();
+		}),
+
+		provider,
+
 	);
 
 	// Propagate auth changes to sidebar in real-time
 	context.subscriptions.push(
 		authService.onAuthChanged((user) => {
 			provider.refreshAuthStatus();
+			provider.onAuthChanged(!!user);
 			// On sign-in, sync workspace; on sign-out do nothing
 			if (user) {
 				ProjectService.getInstance().syncWorkspace().catch(() => { });
