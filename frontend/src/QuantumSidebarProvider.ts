@@ -787,12 +787,73 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <i class="codicon codicon-dashboard" aria-hidden="true"></i>
                 <div>Open a .py file with Qiskit code to see circuit metrics here</div>
             </div>
+            <div id="monitor-main" hidden>
+                <div class="file-header">
+                    <span id="monitor-dot" class="status-dot"></span>
+                    <span id="monitor-file" class="file-name"></span>
+                    <span id="monitor-badge" class="badge">Qiskit</span>
+                </div>
+                <div id="monitor-loading" class="status-line" hidden>
+                    <i class="codicon codicon-loading codicon-modifier-spin" aria-hidden="true"></i><span>Analyzing circuit…</span>
+                </div>
+                <div id="monitor-error" class="error-box" hidden>
+                    <div id="monitor-error-text"></div>
+                    <code id="monitor-error-hint" class="error-hint" hidden></code>
+                </div>
+                <div id="monitor-stale" class="banner-warning" hidden>
+                    <i class="codicon codicon-warning" aria-hidden="true"></i><span>Showing last valid state</span>
+                </div>
+                <div id="monitor-body" hidden>
+                    <div class="card metrics-card">
+                        <dl class="metric-list">
+                            <div class="metric-row"><dt>Qubits</dt><dd id="m-qubits"></dd></div>
+                            <div class="metric-row"><dt>Gates</dt><dd id="m-gates"></dd></div>
+                            <div class="metric-row"><dt>Depth</dt><dd id="m-depth"></dd></div>
+                            <div class="metric-row"><dt>T-Gates</dt><dd id="m-tcount"></dd></div>
+                            <div class="metric-row"><dt>2Q Gates</dt><dd id="m-twoq"></dd></div>
+                        </dl>
+                    </div>
+                    <div class="circuit-count">Circuits detected: <span id="monitor-count"></span></div>
+                    <div data-circuit-selector hidden></div>
+                    <div id="monitor-diagnostics" class="card diagnostics-card" hidden>
+                        <ul id="monitor-diagnostics-list" class="diagnostic-list"></ul>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <div id="canvas-view" class="view" role="tabpanel" aria-labelledby="tab-canvas">
             <div id="canvas-empty" class="empty-state">
                 <i class="codicon codicon-circuit-board" aria-hidden="true"></i>
                 <div>Open a .py file with Qiskit code to see your circuit here</div>
+            </div>
+            <div id="canvas-main" hidden>
+                <div data-circuit-selector hidden></div>
+                <div id="canvas-error" class="error-box" hidden>
+                    <div id="canvas-error-text"></div>
+                    <code id="canvas-error-hint" class="error-hint" hidden></code>
+                </div>
+                <div id="canvas-large" class="card large-circuit" hidden>
+                    <span id="canvas-large-text"></span>
+                    <button type="button" id="canvas-show-drawing" class="btn-secondary">
+                        <i class="codicon codicon-play" aria-hidden="true"></i><span>Show drawing</span>
+                    </button>
+                </div>
+                <div id="canvas-drawing-wrap" class="drawing" hidden>
+                    <pre id="canvas-drawing"></pre>
+                </div>
+                <div id="canvas-status" class="status-line" role="status" aria-live="polite"></div>
+                <div id="canvas-stale" class="banner-warning" hidden>
+                    <i class="codicon codicon-warning" aria-hidden="true"></i><span>Showing last valid state</span>
+                </div>
+                <div class="btn-row canvas-actions">
+                    <button type="button" id="canvas-copy" class="btn-secondary" disabled>
+                        <i class="codicon codicon-copy" aria-hidden="true"></i><span id="canvas-copy-label">Copy</span>
+                    </button>
+                    <button type="button" id="canvas-refresh" class="btn-secondary">
+                        <i class="codicon codicon-refresh" aria-hidden="true"></i><span>Refresh</span>
+                    </button>
+                </div>
             </div>
         </div>
 

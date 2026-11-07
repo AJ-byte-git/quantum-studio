@@ -554,3 +554,80 @@ button { font-family: inherit; }
 .code-container:hover .copy-btn { opacity: 1; }
 .copy-btn:hover { opacity: 1; }
 .copy-btn.copied { background: var(--success) !important; color: var(--bg) !important; border-color: var(--success) !important; opacity: 1 !important; }
+
+/* ── Monitor (spec §3) ──────────────────────────────────────────────────── */
+.file-header { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 12px; }
+.file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.file-header .badge { flex-shrink: 0; }
+#monitor-loading,
+#monitor-stale,
+#monitor-error { margin-bottom: 12px; }
+
+.metric-list { margin: 0; }
+.metric-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.metric-row:last-child { border-bottom: none; }
+.metric-row dt { color: var(--desc); }
+.metric-row dd { margin: 0; font-weight: 700; font-size: 1.2em; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+.circuit-count { font-size: 0.85em; color: var(--desc); margin-bottom: 8px; }
+.circuit-selector { margin-bottom: 12px; }
+
+.diagnostic-list { list-style: none; margin: 0; padding: 0; }
+.diagnostic { display: flex; align-items: flex-start; gap: 6px; font-size: 0.85em; padding: 3px 0; word-wrap: break-word; }
+.diagnostic .codicon { color: var(--warning); font-size: 14px; flex-shrink: 0; margin-top: 1px; }
+
+.error-box {
+    border-left: 3px solid var(--error);
+    background: color-mix(in srgb, var(--error) 8%, transparent);
+    border-radius: 0 4px 4px 0;
+    padding: 8px 10px;
+    font-size: 0.85em;
+    word-wrap: break-word;
+}
+.error-hint {
+    display: block;
+    margin-top: 8px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    font-family: var(--vscode-editor-font-family, monospace);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+/* ── Canvas (spec §4) ───────────────────────────────────────────────────── */
+/* Wide circuits scroll horizontally inside the drawing only (spec §8). */
+.drawing {
+    background: var(--code-bg);
+    color: var(--code-fg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    margin-bottom: 8px;
+}
+.drawing pre {
+    margin: 0;
+    padding: 10px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: var(--vscode-editor-font-size, 12px);
+    line-height: 1.2;
+    white-space: pre;
+    width: max-content;
+    min-width: 100%;
+}
+.drawing pre.is-placeholder { font-family: inherit; color: var(--desc); white-space: normal; width: auto; }
+
+.large-circuit { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--desc); }
+#canvas-error { margin-bottom: 8px; }
+#canvas-status,
+#canvas-stale { margin-bottom: 10px; }
+.status-live .codicon { color: var(--success); }
