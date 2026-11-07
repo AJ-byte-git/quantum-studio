@@ -837,7 +837,6 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     <div class="tabs" id="nav-tabs">
         <div class="tab active" data-view="monitor">Monitor</div>
         <div class="tab" data-view="learn">Learn</div>
-        <div class="tab" data-view="practice">Practice</div>
         <div class="tab" data-view="chat">Chat</div>
         <div class="tab" data-view="account">⚙️ Settings</div>
     </div>
@@ -929,9 +928,6 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <h2>Gate Library</h2>
                 <div id="gate-grid" class="gate-grid"></div>
             </div>
-        </div>
-
-        <div id="practice-view" class="view">
             <div class="card">
                 <h2>Challenges</h2>
                 <div id="exercise-list"></div>
