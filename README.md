@@ -93,8 +93,10 @@ quantum-studio/ (VS Code Extension - TypeScript)
 │   │       └── StateManager.ts              # VS Code state helpers
 │   ├── media/
 │   │   ├── icon.svg                    # Extension icon
-│   │   ├── circuit-viewer.js           # Webview script
-│   │   ├── circuit-viewer.css          # Webview styles
+│   │   ├── sidebar.css                 # All sidebar styles (theme tokens)
+│   │   ├── tabs.js                     # Tab bar, Settings panel
+│   │   ├── circuit-views.js            # Circuit store, Monitor, Canvas
+│   │   ├── analyze.js                  # Analyze tab (4 cards)
 │   │   └── ...other assets
 │   └── data/
 │       └── domains/quantum/            # Curriculum data
@@ -262,8 +264,10 @@ quantum-studio/
 │   │       └── exercises.json
 │   └── media/
 │       ├── icon.svg
-│       ├── circuit-viewer.js
-│       └── circuit-viewer.css
+│       ├── sidebar.css
+│       ├── tabs.js
+│       ├── circuit-views.js
+│       └── analyze.js
 ├── package.json
 ├── tsconfig.json
 ├── CONTRIBUTING.md
