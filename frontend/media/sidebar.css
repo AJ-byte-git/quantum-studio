@@ -15,6 +15,7 @@
     --accent: var(--vscode-button-background);
     --accent-fg: var(--vscode-button-foreground);
     --accent-hover: var(--vscode-button-hoverBackground);
+    --button-border: var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
     --focus: var(--vscode-focusBorder);
     --hover-bg: var(--vscode-list-hoverBackground);
     --input-bg: var(--vscode-input-background);
@@ -143,7 +144,8 @@ button { font-family: inherit; }
     cursor: pointer;
     border: 1px solid transparent;
 }
-.btn-primary { background: var(--accent); color: var(--accent-fg); }
+/* High Contrast leaves button.background unset: --button-border keeps the outline visible (spec §11.1). */
+.btn-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--button-border); }
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn-secondary { background: transparent; color: var(--fg); border-color: var(--border); }
 .btn-secondary:hover:not(:disabled) { background: var(--hover-bg); }
@@ -631,3 +633,73 @@ button { font-family: inherit; }
 #canvas-status,
 #canvas-stale { margin-bottom: 10px; }
 .status-live .codicon { color: var(--success); }
+
+/* ── Analyze (spec §5) ──────────────────────────────────────────────────── */
+.analyze-selector { margin-bottom: 12px; }
+.analyze-hint { font-size: 0.85em; color: var(--desc); margin-bottom: 12px; line-height: 1.4; }
+
+.analyze-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.control-row { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 8px; font-size: 0.85em; }
+.control-label { color: var(--desc); white-space: nowrap; }
+.control-row .input,
+.control-row .select { font-size: 1em; }
+.slider-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.slider-value { font-family: var(--vscode-editor-font-family, monospace); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.slider { flex: 1; min-width: 0; accent-color: var(--accent); }
+.radio-group { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.radio { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.radio input { margin: 0; accent-color: var(--accent); }
+
+.analyze-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.analyze-actions .codicon { font-size: 14px; }
+.analyze-cancel { font-size: 0.85em; }
+
+.analyze-validation,
+.analyze-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--warning);
+    font-size: 0.85em;
+    line-height: 1.4;
+    word-wrap: break-word;
+    min-width: 0;
+}
+.analyze-validation { margin-bottom: 10px; }
+.analyze-validation .codicon,
+.analyze-error .codicon { font-size: 14px; flex-shrink: 0; margin-top: 1px; }
+.analyze-error span { min-width: 0; white-space: pre-wrap; }
+
+.analyze-results { min-width: 0; }
+.analyze-placeholder { display: flex; align-items: center; gap: 4px; color: var(--desc); font-size: 0.85em; line-height: 1.4; }
+.analyze-caption,
+.analyze-note { font-size: 0.8em; color: var(--desc); margin-top: 8px; line-height: 1.4; }
+.analyze-summary { font-size: 0.85em; font-weight: 600; margin-top: 10px; font-variant-numeric: tabular-nums; }
+
+.bar-list { min-width: 0; }
+.bar-label { white-space: nowrap; }
+.bar-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bar-values { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bar-list .bar-row { margin-bottom: 6px; }
+.bar-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 0.8em; color: var(--desc); margin-bottom: 8px; }
+.legend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--chart-primary); }
+.legend-swatch.muted { background: var(--chart-muted); }
+.legend-swatch:not(:first-child) { margin-left: 8px; }
+
+.statevector {
+    margin: 0;
+    padding: 8px 10px;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    border-radius: 6px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 0.85em;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.opt-row { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: 0.9em; padding: 3px 0; font-variant-numeric: tabular-nums; }
+.opt-label { color: var(--desc); min-width: 4em; }
+.opt-values { font-weight: 700; color: var(--accent); }
+.opt-delta { color: var(--desc); }
