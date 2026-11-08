@@ -225,6 +225,21 @@
     }
 
     // ── Shared selector ────────────────────────────────────────────────────
+    const SELECTOR_TITLE = 'Monitor, Canvas and Analyze show the circuit chosen here';
+    /** One id per selector slot (several slots exist), so each <label for> finds its own <select>. */
+    const selectorIds = new WeakMap();
+    let selectorSeq = 0;
+
+    function selectorId(slot) {
+        let id = selectorIds.get(slot);
+        if (!id) {
+            id = 'circuit-select-' + (++selectorSeq);
+            selectorIds.set(slot, id);
+        }
+        return id;
+    }
+
+    /** Spec §3 "Circuit Selector": "Choose circuit · N in this file" above the dropdown; hidden with ≤ 1 circuit. */
     function renderSelector(slot) {
         const uri = activeUri();
         const e = activeEntry();
@@ -236,11 +251,15 @@
             return;
         }
         slot.hidden = false;
-        const select = el('select', { className: 'select', attrs: { 'aria-label': 'Circuit' } });
+        const id = selectorId(slot);
+        const label = el('label', { className: 'circuit-selector-label', text: 'Choose circuit', attrs: { for: id } }, [
+            el('span', { className: 'circuit-selector-count', text: ' · ' + circuits.length + ' in this file' }),
+        ]);
+        const select = el('select', { className: 'select', title: SELECTOR_TITLE, attrs: { id } });
         circuits.forEach(c => select.appendChild(el('option', { text: c.name, attrs: { value: c.name } })));
         select.value = selectedName(uri) || '';
         select.addEventListener('change', () => selectCircuit(select.value));
-        slot.appendChild(select);
+        slot.append(label, select);
     }
 
     function selectCircuit(name) {
