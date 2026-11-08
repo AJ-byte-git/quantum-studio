@@ -313,9 +313,11 @@
     updateAvailability();
 
     function renderError(ctl, error, code) {
+        // RUNNER_BUSY is transient (V2 spec §2.5): every runner slot was taken.
+        const text = code === 'RUNNER_BUSY' ? 'Runner busy, try again.' : (error || 'Analysis failed.');
         const box = el('div', { className: 'analyze-error' }, [
             icon('warning'),
-            el('span', { text: error || 'Analysis failed.' }),
+            el('span', { text }),
         ]);
         const nodes = [box];
         if (code === 'RUNNER_UNAVAILABLE') {
