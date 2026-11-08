@@ -274,7 +274,7 @@
 
         const stale = $('monitor-stale');
         show(stale, has && e.status === 'stale');
-        stale.title = e.status === 'stale' ? (e.error || '') : '';
+        stale.title = e.status === 'stale' ? staleTitle(e) : '';
 
         show($('monitor-body'), has);
         if (!has) return;
@@ -304,6 +304,14 @@
 
     function diagnostic(text) {
         return el('li', { className: 'diagnostic' }, [icon('warning'), el('span', { text })]);
+    }
+
+    /**
+     * Tooltip of the "Showing last valid state" banner. RUNNER_BUSY is transient
+     * (V2 spec §2.5): the last valid state stays, and the next edit retries.
+     */
+    function staleTitle(e) {
+        return e.code === 'RUNNER_BUSY' ? 'Runner busy' : (e.error || '');
     }
 
     function statusWord(status) {
@@ -383,7 +391,7 @@
 
         const isStale = e.status === 'stale';
         show(stale, isStale);
-        stale.title = isStale ? (e.error || '') : '';
+        stale.title = isStale ? staleTitle(e) : '';
         show(line, !isStale);
 
         switch (e.status) {
