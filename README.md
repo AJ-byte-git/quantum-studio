@@ -10,16 +10,17 @@ Interactive Qiskit development environment for VS Code. Combines real-time circu
 
 ## 📋 Table of Contents
 
-1. [Overview](#overview)
-2. [Features](#features)
-3. [Architecture](#architecture)
-4. [Getting Started](#getting-started)
-5. [Development](#development)
-6. [Building & Publishing](#building--publishing)
-7. [Project Structure](#project-structure)
-8. [Backend Integration](#backend-integration)
-9. [Configuration](#configuration)
-10. [Troubleshooting](#troubleshooting)
+1. [Overview](#-overview)
+2. [Features](#-features)
+3. [Limitations](#-limitations)
+4. [Architecture](#-architecture)
+5. [Getting Started](#-getting-started)
+6. [Development](#-development)
+7. [Building & Publishing](#-building--publishing)
+8. [Project Structure](#-project-structure)
+9. [Backend Integration](#-backend-integration)
+10. [Configuration](#-configuration)
+11. [Troubleshooting](#-troubleshooting)
 
 ---
 
@@ -27,13 +28,13 @@ Interactive Qiskit development environment for VS Code. Combines real-time circu
 
 Quantum Studio is a VS Code extension that provides:
 
-- **Real-time Circuit Monitoring**: Live analysis of Python Qiskit code with visual circuit diagrams
-- **Interactive Learning**: Structured quantum computing curriculum with adaptive progression
-- **Practice Exercises**: Hands-on coding challenges with immediate feedback
-- **AI Tutor**: Context-aware chatbot assistant for debugging and learning
-- **Backend Sync**: Seamless integration with the backend for progress tracking and simulation
+- **Live Circuit Monitoring**: metrics and a circuit diagram that update as you type in a Python Qiskit file
+- **Analysis**: simulation, statevector, noise and optimization runs on your own machine
+- **Interactive Learning**: structured curriculum, gate library and practice challenges
+- **AI Tutor**: context-aware chat assistant for debugging and learning
+- **Backend Sync**: progress tracking and simulation through a backend you run locally
 
-The extension communicates with a Node.js/Express backend which handles:
+The extension needs the **Quantum Studio backend running on your own machine** (see [Prerequisites](#prerequisites)). It communicates with a Node.js/Express backend which handles:
 - User authentication (Keycloak)
 - Progress persistence (PostgreSQL)
 - Circuit extraction & simulation (qiskit-runner container)
@@ -43,33 +44,78 @@ The extension communicates with a Node.js/Express backend which handles:
 
 ## ✨ Features
 
-### Monitor Tab
-- **Live Circuit Visualization**: Real-time rendering of quantum circuits from Python code
-- **Circuit Metrics**: Qubit count, gate count, circuit depth
-- **Multi-circuit Support**: Dropdown selector for files with multiple circuits
-- **Error Resilience**: Graceful fallback to last valid circuit on code errors
+The sidebar has five tabs: **Monitor**, **Canvas**, **Analyze**, **Chat** and **Learn**. Settings opens from the gear icon in the sidebar's title bar (or **Quantum Studio: Open Settings** in the Command Palette). Everything that touches your circuit is computed by real Qiskit, not by a local approximation.
 
-### Learn Tab
-- **Curriculum**: Structured quantum computing lessons
-- **Concepts**: Interactive explanations with visualizations
-- **Gate Library**: Reference for all quantum gates
-- **Progress Tracking**: Visual indicators for completed lessons
+### Monitor
+- **Live metrics** for the circuit in the active Python file: qubits, gates, depth, T-gates and two-qubit gates
+- **Diagnostics**: unused qubits, and a warning when the depth is large enough to be slow to simulate
+- **Multi-circuit files**: a selector appears when a file defines more than one circuit, and the choice is shared with Canvas and Analyze
+- **Error resilience**: while the code has an error, the last valid result stays on screen
 
-### Practice Tab
-- **Exercises**: Hands-on coding challenges
-- **Automatic Grading**: Immediate feedback on correctness
-- **Difficulty Levels**: Progressive challenges from beginner to advanced
-- **Retry Mechanism**: Practice until mastery
+### Canvas
+- **Live circuit diagram**: Qiskit's own text drawing, refreshed automatically a moment after you stop typing
+- **Never blank**: keeps showing the last valid circuit while you are mid-edit
 
-### Settings Tab
-- **API Key Management**: Store encrypted AI provider keys
-- **Profile Management**: User account and progress settings
-- **Feature Toggles**: Enable/disable specific functionality
+### Analyze
+Four cards that run on the selected circuit:
+- **Simulation**: measurement histogram for a chosen number of shots
+- **Statevector**: the circuit's amplitudes
+- **Noise**: simulate under a noise model of your choice and strength, compared with the ideal result
+- **Optimize**: transpile at optimization level 0–3 and see what changed
 
-### Chat Sidebar
-- **AI Assistant**: Real-time chatbot for questions and debugging
-- **Context Awareness**: References current code, circuit, and learning level
-- **Socratic Mode**: Guided learning through hints and questions
+Long runs show a **Cancel** link.
+
+### Chat
+- **AI assistant** for questions and debugging, using the AI provider key you add in Settings
+- **Context toggle**: lets the assistant see your current code and circuit
+- **Socratic mode**: guided learning through hints and questions
+- **Streak counter** for daily practice
+
+### Learn
+- **Roadmap**: structured curriculum with progress indicators and an adaptive mode
+- **Gate Library**: reference for the quantum gates
+- **Challenges**: coding exercises with automatic validation
+- **Attempt History**: your previous attempts
+
+### Settings
+Opened from the gear in the title bar. Sign in or out, manage your encrypted AI API keys, and find the developer contact.
+
+---
+
+## ⚠️ Limitations
+
+### High CPU usage during simulation
+Quantum Studio simulates circuits **on your own computer**, inside the `qiskit-runner`
+Docker container. Circuit simulation is not sent to a quantum computer or a cloud service.
+(The Chat tab is the only feature that calls an external service, and only with your own AI key.)
+
+- Heavy analysis can keep one CPU core busy for up to 20 seconds per run, and up to
+  4 runs can execute at once. Examples: Simulation/Noise with many shots or close to
+  20 qubits, Statevector close to 16 qubits, Optimize at level 3 on large circuits.
+- While you type, the Canvas and Monitor tabs re-run your circuit after each pause,
+  which adds a light but continuous load.
+- On laptops, expect fan noise and faster battery drain during heavy runs.
+
+**Monitor it:** `docker stats qiskit-runner`, or your system monitor.
+
+### Tuning the limits
+By default the runner is capped at **1 CPU core and 1 GB RAM**. You can change the
+limits in `quantum-studio-backend/docker-compose.yml`:
+
+| Setting | Default | Controls |
+|---|---|---|
+| `cpus` | `1.0` | CPU cores the runner may use |
+| `memory` | `1G` | RAM cap |
+| `MAX_SIM_QUBITS` | `20` | Largest circuit for Simulation / Noise |
+| `MAX_SV_QUBITS` | `16` | Largest circuit for Statevector |
+
+After editing, apply the change with
+`docker compose --profile qiskit up -d qiskit-runner` (run it in the backend folder).
+
+> ⚠️ Each extra qubit **doubles** the memory a statevector needs. Raise the qubit
+> caps one at a time, and raise `memory` with them.
+
+The time limits (5 seconds per circuit extraction, 20 seconds per analysis run) are fixed for now.
 
 ---
 
@@ -131,11 +177,15 @@ Backend (Node.js Express)
 
 ### Prerequisites
 
+To use the extension:
+
 - **VS Code**: 1.108.0 or later
-- **Node.js**: 18 LTS or later
-- **npm**: 9.0+
-- **TypeScript**: 5.0+
-- **Backend**: `quantum-studio-backend` running on `http://localhost:3000`
+- **Docker** with Compose v2: runs PostgreSQL, Redis, Keycloak and the Qiskit runner
+- **Node.js 20 LTS or newer**: runs the backend API
+- **Git**
+- **The Quantum Studio backend, running locally.** The extension does nothing useful without it. It listens on `http://localhost:3000`. Set it up by following the [backend README, Getting Started](../quantum-studio-backend/README.md#-getting-started) (clone, `.env`, `docker compose up -d`, migrations, Keycloak, `npm start`).
+
+To build the extension from source you also need **npm** 9+ (TypeScript is installed by `npm install`).
 
 ### Installation
 
@@ -152,14 +202,9 @@ cd quantum-studio
 npm install
 ```
 
-#### 3. Configure Backend URL (Optional)
+#### 3. Start the Backend
 
-Create `.env` in project root:
-
-```bash
-QUANTUM_STUDIO_BACKEND_URL=http://localhost:3000
-KEYCLOAK_URL=http://localhost:8080
-```
+The extension talks to the backend at `http://localhost:3000` (currently fixed; it is not configurable yet). Start the backend first, as described in the [backend README](../quantum-studio-backend/README.md#-getting-started), and check `curl http://localhost:3000/health`.
 
 #### 4. Compile TypeScript
 
@@ -175,7 +220,8 @@ Press `F5` in VS Code to open a new Extension Development Host window with Quant
 
 - Open a Python file with Qiskit code
 - The Quantum Studio sidebar opens automatically
-- You should see Monitor, Learn, Practice, and Settings tabs
+- You should see the Monitor, Canvas, Analyze, Chat and Learn tabs; Settings is the gear icon in the sidebar's title bar
+- Sign in (Settings → account) with the Keycloak user you created in the backend setup
 
 ---
 
@@ -282,8 +328,7 @@ quantum-studio/
 
 The extension connects to `quantum-studio-backend` via HTTP:
 
-**Development**: `http://localhost:3000`  
-**Production**: `https://api.quantumstudio.dev` (configurable)
+**Address**: `http://localhost:3000` (your own machine; currently fixed in the extension)
 
 ### API Endpoints Used
 
