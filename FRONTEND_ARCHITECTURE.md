@@ -11,10 +11,10 @@ This document describes the architecture of the QUANTUM STUDIO VS Code extension
 - State management
 - Error handling
 
-The behaviour of each tab is specified in `docs/planning/UI_DESIGN_SPEC.md` (the "spec"). This guide describes how it is built.
+The behaviour of each tab is specified in the maintainers' UI design spec (`docs/planning/UI_DESIGN_SPEC.md`, the "spec"; the `docs/` folder is not part of this repository). This guide describes how it is built. For setup and prerequisites, see [README.md](README.md): the extension needs the Quantum Studio backend running locally (Docker with Compose v2, Node.js 20+), and it currently talks to `http://localhost:3000` (hardcoded).
 
-**Document Version**: 2.0 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab)
-**Last Updated**: 2026-11-07
+**Document Version**: 2.1 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab)
+**Last Updated**: 2026-11-08
 
 ---
 
@@ -247,80 +247,58 @@ class LiveCircuitController {
 
 ### 3. **AuthService**
 
-**Purpose**: Handle user authentication via Keycloak
+**File**: `frontend/src/services/AuthService.ts`
+**Purpose**: Sign the user in through the backend, which talks to Keycloak
 
-**Interface**:
+**Interface** (singleton, `AuthService.getInstance()`):
 
 ```typescript
-export class AuthService {
-  async login(): Promise<string>              // Returns JWT
-  async logout(): Promise<void>
-  async getToken(): Promise<string | null>
-  async isAuthenticated(): Promise<boolean>
-  onAuthChanged(callback): void               // Subscribe to auth changes
+class AuthService {
+  initialize(context): Promise<AuthUser | null>   // restore a stored token, validate it via /api/auth/me
+  login(): Promise<void>                          // browser sign-in flow below
+  logout(): Promise<void>                         // opens /api/auth/logout, clears the token
+  getStatus(): Promise<AuthUser | null>           // validates the current token against the backend
+  get currentUser(): AuthUser | null              // cached, no network call
+  authenticatedGet(path): Promise<unknown>        // GET with the Bearer token
+  readonly onAuthChanged: Event<AuthUser | null>
 }
 ```
 
 **Flow**:
 
 ```
-User clicks Login
+User clicks Sign in
     ↓
-AuthService.login()
+AuthService.login(): start a local HTTP server on a free port (localhost)
     ↓
-Start local HTTP server (port 3001)
+Open  http://localhost:3000/api/auth/login?redirect=http://localhost:<port>/callback
     ↓
-Open Keycloak login in browser
+Backend redirects the browser to Keycloak; the user signs in
     ↓
-User authenticates
+Keycloak redirects to the backend, /api/auth/callback (exchanges the code for tokens)
     ↓
-Keycloak redirects to localhost:3001/callback
+Backend sends the browser to http://localhost:<port>/callback?token=<jwt>
     ↓
-Local server captures authorization code
+Local server captures the token and closes (gives up after 2 minutes)
     ↓
-Exchange code for JWT token
-    ↓
-Store token in SecretStorage
-    ↓
-Close local server
-    ↓
-Return token to extension
+Token stored in SecretStorage; /api/auth/me fetches the profile; onAuthChanged fires
 ```
 
-**Token Storage**:
+**Token storage**: VS Code `SecretStorage`, key `quantum-studio.access_token`. The token is sent only as `Authorization: Bearer <jwt>` to `http://localhost:3000`.
 
-```typescript
-// Store
-await context.secrets.store('quantumstudio-token', jwtToken);
-
-// Retrieve
-const token = await context.secrets.get('quantumstudio-token');
-
-// Delete
-await context.secrets.delete('quantumstudio-token');
-```
+The backend must be configured with a Keycloak realm, a confidential client and a redirect URI of `http://localhost:3000/api/auth/callback` (see the backend README, "Keycloak setup").
 
 ---
 
 ### 4. **AIService**
 
-**Purpose**: Send chat messages to AI backend
-
-**Interface**:
+**File**: `frontend/src/services/AIService.ts`
+**Purpose**: Send chat messages to the backend, which calls the user's configured AI provider
 
 ```typescript
-export class AIService {
-  async sendMessage(message: string, context?: {
-    code?: string;
-    circuit?: CircuitMetadata;
-    currentLesson?: string;
-  }): Promise<{
-    response: string;
-    metadata?: any;
-  }>
-
-  onMessageReceived(callback): void
-  onError(callback): void
+class AIService {
+  chat(message: string, code: string, isSocratic: boolean, apiKeyId?: string)
+    : Promise<{ reply: string; switchedToKey?: string }>   // throws Error with a user-friendly message
 }
 ```
 
@@ -329,86 +307,36 @@ export class AIService {
 ```
 User sends chat message
     ↓
-AIService.sendMessage()
+AIService.chat(message, code, isSocratic, apiKeyId?)
     ↓
-Include context (current code, circuit, lesson)
+POST /api/ai/chat  (Bearer token)
     ↓
-HTTP POST to /api/ai/chat
+Backend picks the user's stored API key (encrypted in the database), calls the provider (Gemini)
     ↓
-Backend adds Gemini prompt context
-    ↓
-Backend calls Google Gemini API
-    ↓
-Gemini returns response
-    ↓
-Backend forwards to extension
-    ↓
-AIService processes response
-    ↓
-Post message to webview
-    ↓
-Webview displays in chat
+Reply returned to the extension, posted to the webview, shown in Chat
 ```
+
+AI provider keys are added per user in Settings; they are not environment variables.
 
 ---
 
 ### 5. **StateManager** (`frontend/src/state/StateManager.ts`)
 
-**Purpose**: Manage local extension state
-
-**Interface**:
+**Purpose**: Local extension state (singleton, `StateManager.getInstance()`)
 
 ```typescript
-export class StateManager {
-  // User state
-  async setCurrentUser(user: UserInfo): Promise<void>
-  async getCurrentUser(): Promise<UserInfo | null>
-
-  // Circuit state
-  async setCurrentCircuit(circuit: CircuitMetadata): Promise<void>
-  async getCurrentCircuit(): Promise<CircuitMetadata | null>
-
-  // Progress state
-  async saveProgress(lessonId: string, status: string): Promise<void>
-  async getProgress(): Promise<ProgressMap>
-
-  // Subscriptions
-  onStateChanged(callback): void
+class StateManager {
+  setContext(context): void
+  getGlobal<T>(key, default) / updateGlobal(key, value)       // globalState
+  getWorkspace<T>(key, default) / updateWorkspace(key, value) // workspaceState
+  getProgress(domainId, userId?): string[]                    // local per-user progress cache
+  saveProgress(domainId, lessonId, userId?): Promise<void>
+  getDisabledDomains() / toggleDomain(domainId) / isDomainEnabled(domainId)
+  isFeatureEnabled(featureKey): boolean                       // quantumStudio.features.*
 }
 ```
 
-**Storage Backends**:
-
-```typescript
-// Memento (session-scoped, lost on close)
-context.workspaceState.update(key, value);
-
-// Global State (persistent across sessions)
-context.globalState.update(key, value);
-
-// SecretStorage (encrypted, for tokens)
-context.secrets.store(key, value);
-
-// File system (for large data)
-fs.writeFileSync(path, JSON.stringify(data));
-```
-
----
-
-### 6. **StorageService** (planned; not implemented)
-
-**Purpose**: Abstract storage operations
-
-**Interface**:
-
-```typescript
-export class StorageService {
-  async get(key: string): Promise<any>
-  async set(key: string, value: any): Promise<void>
-  async delete(key: string): Promise<void>
-  async clear(): Promise<void>
-}
-```
+Learn progress is authoritative in the backend (`ProgressService`); the `StateManager` cache is an offline fallback. Tokens live in `SecretStorage`, owned by `AuthService`, not here.
 
 ---
 
@@ -537,6 +465,10 @@ state = {
 - JWT kept by `AuthService` in SecretStorage; sent only as `Authorization: Bearer` to `localhost:3000`
 - Cleared on logout
 
+### Network Exposure
+
+- The backend and its Docker services bind to `127.0.0.1` only (backend README, "Security notes"). The qiskit-runner executes arbitrary Python and must never be exposed to a network.
+
 ### Code Handling
 
 - The active file's code is sent to the backend, which executes it only inside the sandboxed qiskit-runner container
@@ -562,18 +494,18 @@ state = {
 
 ## 🧪 Testing
 
-- Compile: `node node_modules/typescript/bin/tsc -p ./` (files in `node_modules/.bin` are not executable on the development machine).
-- Lint is currently broken (ESLint 9 without `eslint.config.js`).
-- Manual verification checklist: `docs/handoff/UI_REBUILD.md` §10.3–§10.4.
+- Compile: `npm run compile` (runs `node node_modules/typescript/bin/tsc -p ./`, which also works where `node_modules/.bin` files are not executable).
+- Lint is not configured yet: ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` fails. `npm run test` also fails because its `pretest` step runs lint. There are no automated tests yet.
+- Manual verification: run the backend (backend README), press `F5`, and walk through the five tabs. The maintainers' checklist lives in `docs/handoff/UI_REBUILD.md` §10.3–§10.4 (not in this repository).
 
 ---
 
 ## 📚 Related Documentation
 
-- `docs/planning/UI_DESIGN_SPEC.md` — UI and API specification (source of truth)
-- `docs/architecture/API_DOCUMENTATION.md` — Backend endpoints
-- `docs/handoff/UI_REBUILD.md` — Rebuild plan and verification checklist
-- `README.md` — User-facing documentation
+- `README.md` — Features, prerequisites, limitations, setup
+- `CONTRIBUTING.md` — Contribution guidelines
+- `../quantum-studio-backend/BACKEND_ARCHITECTURE.md` — Backend architecture and API
+- Maintainers' planning documents (not in this repository): `docs/planning/UI_DESIGN_SPEC.md` (UI and API specification), `docs/handoff/UI_REBUILD.md` (rebuild plan and checklist)
 
 ---
 
