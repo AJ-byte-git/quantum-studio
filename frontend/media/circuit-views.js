@@ -14,8 +14,14 @@
    DOM event (on document): 'circuitSelectionChanged', detail { uri, name, circuit, reason }
      reason: 'user' | 'auto' (re-extraction changed it) | 'file' (active file changed)
 
+   Line mapping (V2 spec §5, "F2"): the Canvas drawing is built from text
+   nodes plus <span>s taken from the circuit's `drawingMap`. The extension
+   posts `cursorLine` (Canvas highlights the instructions from that line);
+   a click on a mapped gate posts `revealLine`; selection changes post
+   `circuitSelected` (the extension draws the gutter hints for it).
+
    Security: circuit names, error messages and textDraw are user-derived and
-   are only ever inserted with textContent.
+   are only ever inserted with textContent / text nodes.
    ========================================================================= */
 
 (function () {
@@ -33,6 +39,8 @@
         activeFile: null,
         files: {},
         selected: {},
+        /** Cursor line (1-based) per file URI, or null: what Canvas highlights (V2 F2). */
+        cursor: {},
     };
     /** `${uri}\n${name}` of large circuits the user chose to draw anyway. */
     const revealed = new Set();
@@ -74,6 +82,7 @@
     }
 
     function emitSelection(uri, reason) {
+        if (uri) vscode.postMessage({ type: 'circuitSelected', uri, name: selectedName(uri) });
         document.dispatchEvent(new CustomEvent('circuitSelectionChanged', {
             detail: { uri, name: selectedName(uri), circuit: selectedCircuit(uri), reason },
         }));
@@ -132,8 +141,16 @@
             case 'extractCancelled': onExtractTerminal(msg, e => {
                 e.status = 'cancelled';
             }); break;
+            case 'cursorLine': onCursorLine(msg); break;
         }
     });
+
+    /** The extension sends null whenever the shown extraction no longer matches the document. */
+    function onCursorLine(msg) {
+        if (typeof msg.uri !== 'string') return;
+        state.cursor[msg.uri] = Number.isInteger(msg.line) ? msg.line : null;
+        if (msg.uri === activeUri()) applyHighlight();
+    }
 
     function onActiveFile(msg) {
         const prevUri = activeUri();
@@ -362,10 +379,10 @@
         const showDrawing = !!c && !gated;
         show($('canvas-drawing-wrap'), showDrawing);
         if (showDrawing) {
-            drawing.textContent = c.textDraw || 'No drawing available for this circuit.';
-            drawing.classList.toggle('is-placeholder', !c.textDraw);
+            renderDrawing(drawing, c);
         } else {
             drawing.textContent = '';
+            drawn = null;
         }
 
         const copyBtn = $('canvas-copy');
@@ -425,6 +442,144 @@
     function slowText(e) {
         const secs = e.startedAt ? Math.floor((Date.now() - e.startedAt) / 1000) : 0;
         return 'Still running… ' + secs + 's';
+    }
+
+    // ── Canvas drawing with gate ↔ line mapping (V2 spec §5) ───────────────
+    /** What #canvas-drawing currently holds: { circuit, uri, spans: Map<index, HTMLElement[]>, lit: [] }. */
+    let drawn = null;
+
+    /**
+     * (Re)builds the drawing only when the circuit changed: text nodes for the
+     * plain parts, a <span class="gate-span"> per stretch of characters that
+     * belongs to the same instruction(s). Spans of vertically adjacent gates
+     * can share a border row, so a stretch may belong to several instructions.
+     */
+    function renderDrawing(drawing, c) {
+        const uri = activeUri();
+        if (drawn && drawn.circuit === c && drawn.uri === uri && drawing.firstChild) {
+            applyHighlight();
+            return;
+        }
+        drawing.classList.toggle('is-placeholder', !c.textDraw);
+        drawn = { circuit: c, uri, spans: new Map(), lit: [] };
+        if (!c.textDraw) {
+            drawing.textContent = 'No drawing available for this circuit.';
+            return;
+        }
+        const map = Array.isArray(c.drawingMap) && Array.isArray(c.lines) ? c.drawingMap : null;
+        if (!map) {
+            drawing.textContent = c.textDraw;
+            return;
+        }
+
+        const rows = c.textDraw.split('\n');
+        const byRow = rows.map(() => []);
+        map.forEach(entry => {
+            if (!entry || !Number.isInteger(entry.index) || !Array.isArray(entry.spans)) return;
+            entry.spans.forEach(sp => {
+                if (sp && Number.isInteger(sp.row) && byRow[sp.row] && Number.isInteger(sp.colStart)
+                    && Number.isInteger(sp.colEnd) && sp.colEnd > sp.colStart && sp.colStart >= 0) {
+                    byRow[sp.row].push([sp.colStart, sp.colEnd, entry.index]);
+                }
+            });
+        });
+
+        const frag = document.createDocumentFragment();
+        rows.forEach((row, r) => {
+            if (r > 0) frag.appendChild(document.createTextNode('\n'));
+            // Columns are code points (runner contract), not UTF-16 units.
+            const chars = Array.from(row);
+            const spans = byRow[r];
+            if (!spans.length) {
+                frag.appendChild(document.createTextNode(row));
+                return;
+            }
+            const cuts = new Set([0, chars.length]);
+            spans.forEach(([a, b]) => { cuts.add(Math.min(a, chars.length)); cuts.add(Math.min(b, chars.length)); });
+            const points = [...cuts].sort((x, y) => x - y);
+            for (let k = 0; k + 1 < points.length; k++) {
+                const a = points[k];
+                const b = points[k + 1];
+                const text = chars.slice(a, b).join('');
+                const owners = spans.filter(([s0, s1]) => s0 <= a && b <= s1).map(sp => sp[2]);
+                if (!owners.length) {
+                    frag.appendChild(document.createTextNode(text));
+                    continue;
+                }
+                const unique = [...new Set(owners)].sort((x, y) => x - y);
+                const span = el('span', { className: 'gate-span', text });
+                span.dataset.gates = unique.join(' ');
+                const lineNos = [...new Set(unique.map(i => lineOf(c, i)).filter(n => n !== null))].sort((x, y) => x - y);
+                if (lineNos.length) {
+                    span.title = (lineNos.length === 1 ? 'Line ' : 'Lines ') + lineNos.join(', ');
+                    span.classList.add('is-linked');
+                }
+                unique.forEach(i => {
+                    if (!drawn.spans.has(i)) drawn.spans.set(i, []);
+                    drawn.spans.get(i).push(span);
+                });
+                frag.appendChild(span);
+            }
+        });
+        drawing.replaceChildren(frag);
+        applyHighlight();
+    }
+
+    /** The source line (1-based) of instruction `i`, or null. */
+    function lineOf(c, i) {
+        const origin = Array.isArray(c.lines) ? c.lines[i] : null;
+        return origin && Number.isInteger(origin.line) ? origin.line : null;
+    }
+
+    function gatesOf(span) {
+        return (span.dataset.gates || '').split(' ').filter(Boolean).map(Number);
+    }
+
+    /** Highlights every instruction whose line, or any line of its call chain, is the cursor line. */
+    function applyHighlight() {
+        if (!drawn) return;
+        drawn.lit.forEach(span => span.classList.remove('is-hl'));
+        drawn.lit = [];
+        const uri = activeUri();
+        const e = activeEntry();
+        const line = uri ? state.cursor[uri] : null;
+        if (!e || drawn.uri !== uri || !Number.isInteger(line)
+            || e.status === 'stale' || e.status === 'cancelled' || e.status === 'error') return;
+        const lines = Array.isArray(drawn.circuit.lines) ? drawn.circuit.lines : [];
+        lines.forEach((origin, i) => {
+            if (!origin) return;
+            const chain = Array.isArray(origin.callLines) ? origin.callLines : [origin.line];
+            if (origin.line !== line && !chain.includes(line)) return;
+            (drawn.spans.get(i) || []).forEach(span => {
+                span.classList.add('is-hl');
+                drawn.lit.push(span);
+            });
+        });
+    }
+
+    function setHover(span, on) {
+        if (!drawn || !span) return;
+        gatesOf(span).forEach(i => (drawn.spans.get(i) || []).forEach(s => s.classList.toggle('is-hover', on)));
+    }
+
+    function wireDrawing() {
+        const drawing = $('canvas-drawing');
+        if (!drawing) return;
+        drawing.addEventListener('mouseover', ev => {
+            const span = ev.target.closest && ev.target.closest('.gate-span.is-linked');
+            if (span) setHover(span, true);
+        });
+        drawing.addEventListener('mouseout', ev => {
+            const span = ev.target.closest && ev.target.closest('.gate-span.is-linked');
+            if (span) setHover(span, false);
+        });
+        // Canvas → Editor: reveal and select the gate's line.
+        drawing.addEventListener('click', ev => {
+            const span = ev.target.closest && ev.target.closest('.gate-span.is-linked');
+            if (!span || !drawn) return;
+            const line = gatesOf(span).map(i => lineOf(drawn.circuit, i)).find(n => n !== null);
+            if (line !== undefined) vscode.postMessage({ type: 'revealLine', uri: drawn.uri, line });
+        });
     }
 
     // ── Analyze shell: empty state vs Session C's content ──────────────────
@@ -496,5 +651,6 @@
     };
 
     wireCanvas();
+    wireDrawing();
     render();
 })();

@@ -13,7 +13,7 @@ This document describes the architecture of the QUANTUM STUDIO VS Code extension
 
 The behaviour of each tab is specified in the maintainers' UI design spec (`docs/planning/UI_DESIGN_SPEC.md`, the "spec"; the `docs/` folder is not part of this repository). This guide describes how it is built. For setup and prerequisites, see [README.md](README.md): the extension needs the Quantum Studio backend running locally (Docker with Compose v2, Node.js 20+), and it currently talks to `http://localhost:3000` (hardcoded).
 
-**Document Version**: 2.1 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab)
+**Document Version**: 2.2 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab; V2: RUNNER_BUSY, gate ↔ line mapping)
 **Last Updated**: 2026-11-08
 
 ---
@@ -27,6 +27,7 @@ The behaviour of each tab is specified in the maintainers' UI design spec (`docs
 │  extension.ts (activation, editor events, commands)              │
 │  └── QuantumSidebarProvider (WebviewViewProvider)                │
 │      ├── LiveCircuitController  (Monitor + Canvas pipeline)      │
+│      ├── LineMappingController  (gate ↔ line, line hints)        │
 │      ├── CircuitExtractorService (fetch → /api/circuit/*)        │
 │      ├── AuthService, AIService, ProgressService, …              │
 │      └── Webview (one HTML document)                             │
@@ -63,7 +64,7 @@ There is **no local circuit parsing**. The old regex parser (`QiskitInterpreter`
 - Auth changes → `provider.refreshAuthStatus()` + `provider.onAuthChanged(signedIn)`
 - Commands: `quantum-studio.openSettings` → `provider.showSettings()` (title-bar gear and Command Palette "Quantum Studio: Open Settings"), plus `login`, `logout`, `toggleDomain`, `resetProgress`, `showDocumentation`, `healthCheck`
 
-`package.json` contributes the `openSettings` command with `$(settings-gear)` in the view's `view/title` menu, and declares `quantumStudio.circuitViewer.maxQubits` (default 25) and `quantumStudio.circuitViewer.maxGates` (default 100).
+`package.json` contributes the `openSettings` command with `$(settings-gear)` in the view's `view/title` menu, and declares `quantumStudio.circuitViewer.maxQubits` (default 25), `quantumStudio.circuitViewer.maxGates` (default 100) and `quantumStudio.canvas.lineHints` (default `true`, see LineMappingController).
 
 ---
 
@@ -74,7 +75,7 @@ There is **no local circuit parsing**. The old regex parser (`QiskitInterpreter`
 **Responsibilities**:
 - Build the webview HTML shell (tab bar, views, Settings panel) and load the media files
 - Route webview messages to services
-- Own the `LiveCircuitController` and the in-flight Analyze requests
+- Own the `LiveCircuitController`, the `LineMappingController` and the in-flight Analyze requests
 - Post `activeFile` whenever the active editor (or its quantum detection) changes
 
 **Circuit-related members**:
@@ -82,6 +83,7 @@ There is **no local circuit parsing**. The old regex parser (`QiskitInterpreter`
 ```typescript
 private readonly _extractor = new CircuitExtractorService();
 private readonly _live: LiveCircuitController;             // Monitor + Canvas
+private readonly _lines: LineMappingController;            // gate ↔ line mapping (V2 spec §5)
 private readonly _analyzeRequests = new Map<string, AbortController>(); // keyed by webview requestId
 
 public onDocumentChanged(doc)          // → _postActiveFile(); _live.schedule(doc)
@@ -91,7 +93,7 @@ public showSettings()                  // posts showSettings; queued if the view
 private _runAnalyze(msg)               // handles analyzeRun
 ```
 
-`runNow` is also called on the webview's `ready` message (forced) and when the view becomes visible.
+`runNow` is also called on the webview's `ready` message (forced) and when the view becomes visible. `ready` also calls `_lines.onWebviewReady()`; `circuitSelected` and `revealLine` go to `_lines`.
 
 **Eligibility** for live extraction: the document is Python, a quantum domain is detected, and the user is signed in.
 
@@ -126,13 +128,13 @@ runNow(doc)
     ├─ not eligible (not Python / not quantum / signed out) → stop
     ├─ skip-identical: same text as last request for this URI → stop (unless force)
     ├─ latest wins: abort the in-flight request (it posts nothing)
-    └─ post extractStart { requestId, uri }
+    └─ post extractStart { requestId, uri, version }     version = the document version requested
     ↓
 CircuitExtractorService.extractCircuits(code, signal)   10 s client timeout
     ↓
 POST /api/circuit/extract  →  backend  →  qiskit-runner (sandboxed subprocess)
     ↓
-post extractResult { requestId, uri, circuits, elapsedMs }
+post extractResult { requestId, uri, version, circuits, elapsedMs }   (also kept as the file's "shown" extraction)
   or extractError  { requestId, uri, error, code }
     ↓
 circuit-views.js store: files[uri] updated (stored for every URI, rendered only for the active file)
@@ -143,6 +145,26 @@ Monitor metrics + diagnostics, Canvas drawing + status line, Analyze availabilit
 Canvas shows `Still running… Ns` with **Cancel** after 2 s. Cancel posts `extractCancel`, the controller aborts and posts `extractCancelled`.
 
 One extract response serves both Monitor and Canvas, so they always agree.
+
+### Gate ↔ Line Mapping (V2 spec §5)
+
+```
+Cursor moves in the active Qiskit file (onDidChangeTextEditorSelection)
+    ↓  100 ms debounce
+LineMappingController → post cursorLine { uri, line }   line = cursor line (1-based),
+    ↓                                                    or null if the shown extraction is stale
+circuit-views.js: highlight every instruction whose lines[i].line or lines[i].callLines contains it
+
+Click on a mapped gate in Canvas
+    ↓
+post revealLine { uri, line } → LineMappingController.reveal → select the line, revealRange(InCenterIfOutsideViewport)
+
+Canvas selection changes (user / re-extraction / file switch)
+    ↓
+post circuitSelected { uri, name } → line hints for that circuit
+```
+
+**Staleness**: `LiveCircuitController.isCurrent(doc)` is true only while the extraction Canvas shows was made from the document's current content (same `version`, or the same text after an undo, which skip-identical does not re-request). While it is false (edited and not yet re-extracted, syntax error, cancelled, runner busy) the line hints are cleared, `cursorLine` is `null` and `revealLine` is ignored, so nothing points at a line that has moved. An edit clears them immediately, without the debounce.
 
 ### Analyze Flow (spec §5)
 
@@ -177,10 +199,11 @@ Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`) adds its own 
 | `type` | Payload |
 |--------|---------|
 | `activeFile` | `{ uri, fileName, isQuantum, framework, config: { maxQubits, maxGates } }` |
-| `extractStart` | `{ requestId, uri }` |
-| `extractResult` | `{ requestId, uri, circuits: CircuitMetadata[], elapsedMs }` |
+| `extractStart` | `{ requestId, uri, version }` |
+| `extractResult` | `{ requestId, uri, version, circuits: CircuitMetadata[], elapsedMs }` |
 | `extractError` | `{ requestId, uri, error, code }` |
 | `extractCancelled` | `{ requestId, uri }` |
+| `cursorLine` | `{ uri, line }`: the cursor line (1-based) of the active editor, or `null` when Canvas must highlight nothing (V2 F2) |
 | `analyzeResult` | `{ requestId, op, ok: true, result, meta }` or `{ requestId, op, ok: false, error, code }` |
 | `analyzeCancelled` | `{ requestId, op }` |
 | `showSettings` | `{}` |
@@ -192,6 +215,8 @@ Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`) adds its own 
 | `ready` | `{}`, posted on `DOMContentLoaded` after all modules have run. The host re-runs extraction (forced) |
 | `extractRefresh` | `{}`, Canvas Refresh → `runNow(force)` |
 | `extractCancel` | `{ requestId }` |
+| `circuitSelected` | `{ uri, name }`: Canvas's selected circuit (or `null`), on every selection change; drives the line hints (V2 F2) |
+| `revealLine` | `{ uri, line }`: a mapped gate was clicked; select and reveal that line (V2 F2) |
 | `analyzeRun` | `{ requestId, op, uri, circuit, params }` (`op` ∈ `simulate`, `statevector`, `noise`, `optimize`) |
 | `analyzeCancel` | `{ requestId }` |
 
@@ -215,13 +240,13 @@ export class CircuitExtractorService {
 
 - Transport is a private `postJson()` over global `fetch` to `http://localhost:3000` (module constant), with `Authorization: Bearer <token>` from `AuthService`.
 - Signals are combined with `AbortSignal.any([signal, AbortSignal.timeout(ms)])`. A caller abort returns `{ cancelled: true }`; a timeout returns `CLIENT_TIMEOUT`. `postJson()` never throws.
-- `CircuitMetadata` carries the spec §12.3 fields: `name, qasm, textDraw, num_qubits, num_gates, framework, depth, tCount, twoQubitGates, numClbits, unusedQubits, hasMeasurements, ops`.
+- `CircuitMetadata` carries the spec §12.3 fields: `name, qasm, textDraw, num_qubits, num_gates, framework, depth, tCount, twoQubitGates, numClbits, unusedQubits, hasMeasurements, ops`, plus (V2, optional) `lines: ({ line, callLines } | null)[]` parallel to `qc.data` and `drawingMap: { index, spans: { row, colStart, colEnd }[] }[] | null` (rows/columns of `textDraw`, code points, end-exclusive; see `BACKEND_ARCHITECTURE.md`).
 
 **Error codes** returned to callers:
 
 | Source | Codes |
 |--------|-------|
-| Backend envelope `{ status, error, code }` | `VALIDATION_ERROR`, `CIRCUIT_NOT_FOUND`, `PAYLOAD_TOO_LARGE`, `EXECUTION_ERROR`, `EXECUTION_TIMEOUT`, `UNSUPPORTED_CIRCUIT`, `LIMIT_EXCEEDED`, `NO_CIRCUITS`, `RATE_LIMITED`, `RUNNER_UNAVAILABLE`, `INTERNAL_ERROR`, `RUNNER_TIMEOUT` |
+| Backend envelope `{ status, error, code }` | `VALIDATION_ERROR`, `CIRCUIT_NOT_FOUND`, `PAYLOAD_TOO_LARGE`, `EXECUTION_ERROR`, `EXECUTION_TIMEOUT`, `UNSUPPORTED_CIRCUIT`, `LIMIT_EXCEEDED`, `NO_CIRCUITS`, `RATE_LIMITED`, `RUNNER_UNAVAILABLE`, `RUNNER_BUSY` (503, transient, see Error Handling), `INTERNAL_ERROR`, `RUNNER_TIMEOUT` |
 | Client-side | `NOT_AUTHENTICATED` (no token, or HTTP **401 or 403**: keycloak-connect answers a missing or expired token with a plain-text 403 "Access denied"), `BACKEND_UNAVAILABLE`, `CLIENT_TIMEOUT`, `INVALID_RESPONSE`, `HTTP_ERROR`; the provider adds `FILE_CHANGED` |
 
 A `NOT_AUTHENTICATED` error always carries the message "Your session has expired. Please sign in again."
@@ -235,6 +260,9 @@ class LiveCircuitController {
   schedule(doc)                            // 300 ms trailing debounce (edits)
   runNow(doc, opts?: { force?: boolean })  // editor switch, visibility, sign-in, ready, Refresh
   cancel(requestId: number)                // user Cancel → extractCancelled
+  getShown(uri)                            // the file's last successful extraction { requestId, version, text, circuits }
+  isCurrent(doc)                           // that extraction matches doc (same version, or same text)
+  onDidSettle                              // event(uri): a request started or ended (any outcome)
   reset()                                  // sign-out: abort and forget
   dispose()
 }
@@ -242,6 +270,17 @@ class LiveCircuitController {
 
 - **Skip-identical**: `Map<uri, lastRequestedText>`, bypassed by `force`.
 - **Latest wins**: one in-flight request; a new one aborts it. A superseded request posts nothing. If the superseded request was for a different file, that file's remembered text is cleared so returning to it re-requests.
+- **Document version per request**: each request remembers `doc.version`; a successful one becomes the file's *shown* extraction (what Canvas draws), which `isCurrent` compares with the document.
+
+### 2b. **LineMappingController** (V2 spec §5)
+
+**File**: `frontend/src/services/LineMappingController.ts`, owned by the provider.
+
+- **Editor → Canvas**: `onDidChangeTextEditorSelection` for the active editor, debounced 100 ms → `cursorLine { uri, line }`. Duplicate posts are skipped.
+- **Canvas → Editor**: `reveal(uri, line)` focuses the editor showing `uri`, selects the line (from its first non-blank character) and calls `revealRange(…, InCenterIfOutsideViewport)`. Ignored for an out-of-range line or a stale extraction.
+- **Line hints**: one `TextEditorDecorationType`: a 2 px left border in the theme colour `charts.blue` on the whole line plus an overview-ruler mark (no gutter icons). Applied to every visible editor of the file, on each line in any `callLines` of the circuit selected in Canvas (the default selection is the last circuit, as in Canvas). Setting `quantumStudio.canvas.lineHints` (default `true`) turns them off; changes apply at once.
+- **Staleness**: everything is gated on `isCurrent(doc)` (see Data Flow). It refreshes on `onDidSettle`, active-editor and visible-editor changes, configuration changes, and document edits (immediately).
+- It subscribes to these editor events itself (`extension.ts` is unchanged) and disposes them with the provider.
 
 ---
 
@@ -395,7 +434,8 @@ The inline script runs first because `acquireVsCodeApi()` may be called only onc
 state = {
   activeFile: { uri, fileName, isQuantum, framework, config },
   files: { [uri]: { circuits, lastValidAt, elapsedMs, status, error, code, requestId, startedAt } },
-  selected: { [uri]: circuitName }          // shared selection across Monitor, Canvas, Analyze
+  selected: { [uri]: circuitName },         // shared selection across Monitor, Canvas, Analyze
+  cursor: { [uri]: line | null }            // from cursorLine (V2 F2)
 }
 // status ∈ 'idle' | 'loading' | 'slow' | 'live' | 'stale' | 'cancelled' | 'error'
 ```
@@ -403,7 +443,8 @@ state = {
 - Results are stored for every URI; only the active file is rendered.
 - Selection: keep the current name if it still exists after re-extraction, otherwise the last circuit.
 - Public API used by `analyze.js`: `window.circuitStore.{getActiveFile, getEntry, getSelectedName, getSelectedCircuit, hasCircuits, select, mountSelector(el), subscribe(fn)}`.
-- DOM event `circuitSelectionChanged` on `document`, detail `{ uri, name, circuit, reason: 'user' | 'auto' | 'file' }`. It also fires on a file switch.
+- DOM event `circuitSelectionChanged` on `document`, detail `{ uri, name, circuit, reason: 'user' | 'auto' | 'file' }`. It also fires on a file switch. Each one also posts `circuitSelected { uri, name }` to the extension.
+- **Canvas drawing (V2 F2)**: with a `drawingMap`, the `<pre>` is built from text nodes plus `<span class="gate-span">` elements, one per stretch of characters owned by the same instruction(s) (vertically adjacent gates can share a border row, so a stretch may have several owners, kept in `data-gates`). Columns are code points (`Array.from(row)`). Spans of instructions with a line get `is-linked` (pointer cursor, `title` "Line 7"), `is-hover` lights the whole gate under the pointer, and `is-hl` marks the instructions from the cursor line. The DOM is rebuilt only when the circuit changes; highlights are class toggles. Without a map (older runner, or the runner could not map the drawing) the drawing is plain text. No highlight while the entry is `stale`, `cancelled` or `error`.
 
 ### Analyze Tab (`analyze.js`)
 
@@ -417,7 +458,7 @@ state = {
 
 ### Theme (spec §11)
 
-`sidebar.css` defines aliases such as `--bg`, `--fg`, `--accent`, `--button-border`, `--card-bg`, `--code-bg`, `--code-fg`, `--warning`, `--chart-primary`, `--chart-muted`, `--shadow` on `:root`, each mapped to a `--vscode-*` token. Components use only these aliases; there are no `#hex`, `rgb()` or `hsl()` literals in the stylesheet, the webview scripts or the provider's inline styles. Primary buttons take their border from `--button-border` so they stay outlined in High Contrast, where `button.background` is unset.
+`sidebar.css` defines aliases such as `--bg`, `--fg`, `--accent`, `--button-border`, `--card-bg`, `--code-bg`, `--code-fg`, `--warning`, `--chart-primary`, `--chart-muted`, `--shadow` on `:root`, each mapped to a `--vscode-*` token. Components use only these aliases; there are no `#hex`, `rgb()` or `hsl()` literals in the stylesheet, the webview scripts or the provider's inline styles. Primary buttons take their border from `--button-border` so they stay outlined in High Contrast, where `button.background` is unset. The Canvas gate highlight uses `--gate-highlight` (`editor.findMatchHighlightBackground`) plus an outline in `--gate-highlight-border` (`editor.findMatchHighlightBorder`, which High Contrast themes set instead of a background); hover uses `--hover-bg`.
 
 ---
 
@@ -453,6 +494,7 @@ state = {
 - **Services never throw** for network or HTTP failures. `postJson()` maps them to codes (see CircuitExtractorService above).
 - **Monitor / Canvas**: an error with a previous valid result shows the stale banner `⚠ Showing last valid state` and keeps the last metrics and drawing. Without a previous result it shows the error text, plus the runner hint for `RUNNER_UNAVAILABLE`.
 - **Analyze**: errors appear inside the card, never as popups.
+- **`RUNNER_BUSY`** (V2-GA: every runner job slot stayed taken for 2 s; backend `503` with `Retry-After: 1`) is **transient**. Monitor and Canvas keep the last valid state with the stale banner, whose tooltip reads "Runner busy" (`staleTitle()` in `circuit-views.js`); without a previous result the error box shows the backend's "Runner busy, try again.". Analyze shows "Runner busy, try again." inside the card. There is no automatic retry: the next edit or **Refresh** re-requests (switching back to the file does not, because of skip-identical). While Canvas is stale this way, line hints and cursor highlights are off.
 - **Signed out / expired token**: requests fail with `NOT_AUTHENTICATED` and the message "Please sign in again" (never "HTTP 403").
 - **Timeouts** (extension → backend): 10 s extract, 30 s analysis (spec §12.8).
 
@@ -476,7 +518,7 @@ state = {
 
 ### XSS Prevention
 
-- Circuit names, error messages, `textDraw` and every analysis result are user- or server-derived. `circuit-views.js` and `analyze.js` insert them only with `textContent`, never `innerHTML`.
+- Circuit names, error messages, `textDraw` and every analysis result are user- or server-derived. `circuit-views.js` and `analyze.js` insert them only with `textContent` or text nodes, never `innerHTML`; the mapped Canvas drawing is text nodes inside `<span>`s created with `createElement`.
 - The webview runs with `enableScripts`. It has an inline bootstrap script and no Content-Security-Policy meta tag yet; adding a nonce-based CSP is a possible follow-up.
 
 ---
@@ -488,7 +530,8 @@ state = {
 - **Latest wins**: superseded requests are aborted, so at most one extract is in flight.
 - **One response, two tabs**: Monitor and Canvas share each extract result.
 - **Large circuits**: Canvas gates drawings above `maxQubits` / `maxGates` behind a "Show drawing" button (no extra request).
-- **Known limitation**: each runner request starts a fresh Python process (~1 s Qiskit import), which dominates latency (handoff §11).
+- **Runner latency**: since V2-GA the runner forks each request from a warm pool with Qiskit preloaded (`/extract` ≈ 15 ms on the Bell circuit, see `BACKEND_ARCHITECTURE.md`).
+- **Line mapping**: cursor moves are debounced (100 ms) and only change CSS classes; the mapped drawing is rebuilt only when a new extraction arrives.
 
 ---
 
@@ -509,5 +552,5 @@ state = {
 
 ---
 
-**Last Updated**: 2026-11-07
+**Last Updated**: 2026-11-08
 **Status**: Current

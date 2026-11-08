@@ -63,6 +63,11 @@
           "type": "number",
           "default": 100,
           "description": "Circuits with more gates than this show a placeholder in Canvas instead of auto-rendering the drawing."
+        },
+        "quantumStudio.canvas.lineHints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mark the lines that produced the gates of the circuit selected in Canvas with a thin bar at the start of the line."
         }
       }
     },
