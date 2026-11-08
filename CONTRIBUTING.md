@@ -21,6 +21,8 @@ git checkout -b feature/your-feature-name
 
 ### 3. Set Up Development Environment
 
+You need VS Code 1.108.0 or later, **Node.js 20 LTS or newer** and npm. Because the extension is useless without its backend, you also need Docker with Compose v2 and a locally running backend (see step 5).
+
 ```bash
 npm install
 npm run compile
@@ -29,7 +31,11 @@ npm run watch  # Keep TypeScript watching for changes
 
 ### 4. Launch Extension
 
-In VS Code: Press `F5` or `Cmd+Shift+D` to start debugging extension.
+In VS Code: press `F5` to open an Extension Development Host window with the extension loaded.
+
+### 5. Run the Backend
+
+The extension talks to a backend on `http://localhost:3000` (hardcoded for now). Set it up once by following the [backend README, Getting Started](../quantum-studio-backend/README.md#-getting-started) (`.env`, `docker compose up -d`, runner, migrations, Keycloak), then start it with `npm start` in the backend folder. Check it with `curl http://localhost:3000/health`.
 
 ---
 
@@ -94,7 +100,7 @@ try {
 
 ### Logging
 
-Use `console.log/error/warn` (output goes to "Quantum Studio" channel):
+Use `console.log/error/warn` for diagnostics (while debugging they appear in the Debug Console of the Extension Development Host). Errors that a user should be able to report go through `ErrorLogger`, which writes to the **Quantum Studio Errors** output channel:
 
 ```typescript
 console.log('Circuit extraction started');
@@ -136,11 +142,13 @@ Register in `extension.ts`:
 import { MyService } from './services/MyService';
 
 export function activate(context: vscode.ExtensionContext) {
+  // The backend URL is currently a hardcoded constant (http://localhost:3000)
+  // in each service; it is not a VS Code setting yet.
   const config = { backendUrl: 'http://localhost:3000', timeout: 5000 };
   const myService = new MyService(config);
   
   context.subscriptions.push(
-    vscode.commands.registerCommand('quantumstudio.myCommand', () => {
+    vscode.commands.registerCommand('quantum-studio.myCommand', () => {
       myService.doSomething();
     })
   );
@@ -156,7 +164,7 @@ Commands are user-triggered actions.
 ```json
 "commands": [
   {
-    "command": "quantumstudio.myCommand",
+    "command": "quantum-studio.myCommand",
     "title": "Quantum Studio: My Command"
   }
 ]
@@ -166,7 +174,7 @@ Commands are user-triggered actions.
 
 ```typescript
 context.subscriptions.push(
-  vscode.commands.registerCommand('quantumstudio.myCommand', async () => {
+  vscode.commands.registerCommand('quantum-studio.myCommand', async () => {
     try {
       const result = await doSomething();
       vscode.window.showInformationMessage(result);
@@ -189,14 +197,20 @@ For new backend endpoints:
 
 **Step 1**: Create service in `frontend/src/services/`
 
-```typescript
-export class MyBackendService {
-  constructor(private backendUrl: string) {}
+Protected endpoints need the user's Keycloak token, which `AuthService` keeps in SecretStorage. The backend answers a missing or expired token with a plain-text **403**, so treat 401 and 403 alike (`CircuitExtractorService` maps both to `NOT_AUTHENTICATED`).
 
-  async fetchData(): Promise<any> {
-    const response = await fetch(`${this.backendUrl}/api/my-endpoint`, {
+```typescript
+// Currently a hardcoded constant in each service (there is no setting yet).
+const BACKEND_URL = 'http://localhost:3000';
+
+export class MyBackendService {
+  async fetchData(token: string): Promise<any> {
+    const response = await fetch(`${BACKEND_URL}/api/my-endpoint`, {
       method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
     });
 
     if (!response.ok) {
@@ -215,8 +229,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private myService: MyBackendService;
 
   constructor(private context: vscode.ExtensionContext) {
-    const backendUrl = process.env.QUANTUM_STUDIO_BACKEND_URL || 'http://localhost:3000';
-    this.myService = new MyBackendService(backendUrl);
+    this.myService = new MyBackendService();
   }
 
   async resolveWebviewView(webviewView: vscode.WebviewView) {
@@ -229,11 +242,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
 ## 🧪 Testing
 
-### Unit Tests (When Implemented)
+### Automated Tests
 
-```bash
-npm run test
-```
+There are no tests yet. `npm run test` is wired to `vscode-test`, but its `pretest` step runs `npm run lint`, which currently fails (see [Linting](#linting)), so it does not run today.
 
 ### Manual Testing Checklist
 
@@ -241,28 +252,34 @@ Before submitting PR:
 
 - [ ] Extension loads without errors
 - [ ] Commands appear in command palette
-- [ ] Sidebar displays correctly
+- [ ] Sidebar shows the five tabs (Monitor, Canvas, Analyze, Chat, Learn) and Settings opens from the title-bar gear
 - [ ] Hover information works
-- [ ] No console errors in "Quantum Studio" output channel
-- [ ] TypeScript compiles with zero errors
-- [ ] Code passes linter
+- [ ] No errors in the "Quantum Studio Errors" output channel or the Debug Console
+- [ ] TypeScript compiles with zero errors (`npm run compile`)
 
 ### Testing Backend Integration
 
-Ensure backend is running:
+Ensure the backend is running (full setup in the [backend README](../quantum-studio-backend/README.md#-getting-started)):
 
 ```bash
-# Terminal 1: Backend
+# Terminal 1: backend services (PostgreSQL, Redis, Keycloak) and the Qiskit runner
 cd quantum-studio-backend
-npm run dev
+docker compose up -d
+docker compose --profile qiskit up -d qiskit-runner
 
-# Terminal 2: qiskit-runner
-docker-compose up qiskit-runner
+# Terminal 2: backend API
+cd quantum-studio-backend
+npm start
 
-# Terminal 3: Extension
+# Terminal 3: extension
+cd quantum-studio
 npm run watch
 # Press F5 to debug
 ```
+
+Sign in from the extension with a Keycloak user created during the backend setup.
+
+> The runner executes arbitrary Python code. Keep it bound to `127.0.0.1` (the default in `docker-compose.yml`) and never expose it to a network.
 
 ---
 
@@ -271,18 +288,16 @@ npm run watch
 ### Before Committing
 
 ```bash
-# Lint code
-npm run lint
-
-# Fix linting issues
-npm run lint -- --fix
-
 # Compile TypeScript
 npm run compile
 
-# Verify no errors
+# Type-check without writing output
 npm run compile -- --noEmit
 ```
+
+### Linting
+
+ESLint 9 and `typescript-eslint` are installed, but **lint is not configured yet**: there is no `eslint.config.js`, so `npm run lint` fails. Until a config is added there is no linter to run before committing.
 
 ### Commit Message Format
 
@@ -365,7 +380,7 @@ Maintainers will merge once approved.
 **Expected**: What should happen  
 **Actual**: What actually happened  
 **Screenshots**: If applicable  
-**Logs**: Output from "Quantum Studio" channel
+**Logs**: Output from the "Quantum Studio Errors" channel
 
 **Example**:
 
@@ -376,10 +391,11 @@ Environment:
 - VS Code 1.108.0
 - macOS 14.1
 - Quantum Studio 0.0.1
+- Backend: local, commit abc1234
 
 Steps:
 1. Open Python file with 10-qubit circuit
-2. Wait for Monitor tab to load
+2. Open the Canvas tab
 3. Observe: No diagram appears
 
 Expected: Diagram should render
@@ -484,15 +500,15 @@ async extractCircuits(code: string): Promise<CircuitMetadata[]> {
 npm install              # Install dependencies
 npm run compile          # Compile TypeScript
 npm run watch            # Watch for changes
-npm run lint             # Check code style
-npm run lint -- --fix    # Auto-fix style issues
 
-# Testing
-npm run pretest          # Pre-test setup
-npm run test             # Run tests
+# Not working yet
+npm run lint             # Fails: lint is not configured (no eslint.config.js)
+npm run test             # Fails: pretest runs lint; no tests exist yet
 
 # Publishing
-npm run vscode:prepublish  # Prepare for publication
+npm run vscode:prepublish  # Compile for publication
+vsce package              # Build a .vsix (install once: npm install -g @vscode/vsce;
+                         # package.json needs a `publisher`, see README)
 
 # Cleanup
 rm -rf out/              # Remove compiled output
@@ -521,4 +537,4 @@ rm -rf node_modules/     # Remove dependencies
 
 Thank you for contributing! 🎉
 
-**Last Updated**: 2026-09-26
+**Last Updated**: 2026-11-08

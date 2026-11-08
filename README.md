@@ -128,17 +128,17 @@ quantum-studio/ (VS Code Extension - TypeScript)
 ├── frontend/
 │   ├── src/
 │   │   ├── extension.ts                 # Entry point
-│   │   ├── QuantumSidebarProvider.ts    # UI provider + logic
+│   │   ├── QuantumSidebarProvider.ts    # Webview shell + message routing
 │   │   ├── QuantumHoverProvider.ts      # Hover documentation
 │   │   ├── services/
-│   │   │   ├── CircuitExtractorService.ts   # Backend HTTP client
-│   │   │   ├── AuthService.ts               # Keycloak auth
-│   │   │   ├── AIService.ts                 # AI chat integration
-│   │   │   └── StateManager.ts              # Local state
+│   │   │   ├── CircuitExtractorService.ts   # Backend client for /api/circuit/*
+│   │   │   ├── LiveCircuitController.ts     # Debounced live extraction
+│   │   │   ├── AuthService.ts               # Keycloak sign-in via the backend
+│   │   │   ├── AIService.ts                 # Chat client
+│   │   │   └── ...other services
 │   │   └── state/
-│   │       └── StateManager.ts              # VS Code state helpers
+│   │       └── StateManager.ts              # Local extension state
 │   ├── media/
-│   │   ├── icon.svg                    # Extension icon
 │   │   ├── sidebar.css                 # All sidebar styles (theme tokens)
 │   │   ├── tabs.js                     # Tab bar, Settings panel
 │   │   ├── circuit-views.js            # Circuit store, Monitor, Canvas
@@ -160,15 +160,15 @@ QuantumSidebarProvider (webview)
     ↓
 Services (TypeScript)
     ├─ CircuitExtractorService → Backend API
-    ├─ AuthService → Keycloak
+    ├─ AuthService → Backend → Keycloak
     ├─ AIService → Backend Chat Proxy
     └─ StateManager → Local Storage
     ↓
-Backend (Node.js Express)
-    ├─ /api/circuit/extract → qiskit-runner
+Backend (Node.js Express, http://localhost:3000)
+    ├─ /api/circuit/extract|simulate|statevector|noise|optimize → qiskit-runner
     ├─ /api/auth → Keycloak
     ├─ /api/ai/chat → Google Gemini
-    └─ /api/practice → PostgreSQL
+    └─ /api/practice, /api/progress → PostgreSQL
 ```
 
 ---
@@ -192,7 +192,7 @@ To build the extension from source you also need **npm** 9+ (TypeScript is insta
 #### 1. Clone Repository
 
 ```bash
-git clone https://github.com/your-org/quantum-studio.git
+git clone https://github.com/AJ-byte-git/quantum-studio.git
 cd quantum-studio
 ```
 
@@ -236,12 +236,6 @@ npm run compile
 # Watch mode (auto-recompile on file changes)
 npm run watch
 
-# Lint code
-npm run lint
-
-# Run tests
-npm run test
-
 # Prepare for publishing
 npm run vscode:prepublish
 ```
@@ -250,7 +244,7 @@ npm run vscode:prepublish
 
 - **Language**: TypeScript with strict typing
 - **Formatting**: 2-space indentation
-- **Linter**: ESLint (`npm run lint`)
+- **Linter**: not configured yet. ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` (and therefore `npm run test`, whose `pretest` runs lint) fails. There are no automated tests yet.
 - **Async**: async/await, not callbacks
 - **Naming**: camelCase for functions/variables, PascalCase for classes
 
@@ -268,17 +262,21 @@ npm run compile
 ### Package as VSIX
 
 ```bash
-npm install -g vsce
+npm install -g @vscode/vsce
 vsce package
 # Output: quantum-studio-0.0.1.vsix
 ```
 
+`vsce` requires a `publisher` in `package.json` (and warns when there is no `LICENSE` file). Neither exists yet: `TODO(maintainer): choose the publisher ID and the license, then add them.`
+
 ### Publish to VS Code Marketplace
 
 ```bash
-vsce login <publisher-name>
+vsce login <publisher-name>   # TODO(maintainer): the Marketplace publisher ID
 vsce publish
 ```
+
+Users of the published extension still need to run the backend locally; see [Prerequisites](#prerequisites).
 
 ---
 
@@ -294,10 +292,9 @@ quantum-studio/
 │   │   ├── services/
 │   │   │   ├── AuthService.ts
 │   │   │   ├── CircuitExtractorService.ts
+│   │   │   ├── LiveCircuitController.ts
 │   │   │   ├── TelemetryService.ts
 │   │   │   ├── ErrorLogger.ts
-│   │   │   ├── PythonPathResolver.ts
-│   │   │   ├── EnvironmentValidator.ts
 │   │   │   ├── AssetManager.ts
 │   │   │   └── ...other services
 │   │   └── state/
@@ -337,7 +334,8 @@ The extension connects to `quantum-studio-backend` via HTTP:
 | `/api/auth/login` | GET | Initiate Keycloak login |
 | `/api/auth/logout` | GET | Logout |
 | `/api/auth/me` | GET | Get current user |
-| `/api/circuit/extract` | POST | Extract circuits from code |
+| `/api/circuit/extract` | POST | Extract circuits from code (Monitor, Canvas) |
+| `/api/circuit/simulate`, `/statevector`, `/noise`, `/optimize` | POST | Analyze tab cards |
 | `/api/ai/chat` | POST | AI chat |
 | `/api/practice` | POST/GET | Exercise tracking |
 | `/api/progress` | GET/POST | Learning progress |
@@ -348,7 +346,7 @@ The extension uses Keycloak via OpenID Connect:
 
 1. User clicks "Login" → local callback server spins up
 2. Browser opens Keycloak login page
-3. After login, Keycloak → backend → redirects with JWT
+3. After login, Keycloak → backend → redirects to the local callback with a JWT
 4. Token stored in VS Code `SecretStorage` (key: `quantum-studio.access_token`)
 5. All backend requests include `Authorization: Bearer <jwt>`
 
@@ -371,11 +369,14 @@ The extension uses Keycloak via OpenID Connect:
 
 ```json
 {
-  "quantumStudio.circuitViewer.pythonPath": "auto",
   "quantumStudio.circuitViewer.maxQubits": 25,
   "quantumStudio.circuitViewer.maxGates": 100
 }
 ```
+
+Circuits larger than these limits show a "Show drawing" button in Canvas instead of drawing automatically.
+
+The backend URL (`http://localhost:3000`) and the request timeouts are not settings yet.
 
 ---
 
@@ -395,7 +396,16 @@ The extension uses Keycloak via OpenID Connect:
 ### Backend Connection Error
 
 1. Confirm `quantum-studio-backend` is running: `curl http://localhost:3000/health`
-2. Check firewall / proxy settings
+2. Confirm the Qiskit runner is up: `curl http://localhost:5001/health` (otherwise run `docker compose --profile qiskit up -d qiskit-runner` in the backend folder)
+3. Check firewall / proxy settings
+
+### "Please sign in again"
+
+The backend answers a missing or expired token with 403. Sign in again from Settings (gear icon in the sidebar's title bar).
+
+### Machine slows down during analysis
+
+See [Limitations](#-limitations).
 
 ### Compilation Errors
 
@@ -411,21 +421,21 @@ npm run compile
 
 - `CONTRIBUTING.md` — Contribution guidelines
 - `FRONTEND_ARCHITECTURE.md` — Architecture deep-dive
-- `../quantum-studio-backend/README.md` — Backend setup
+- `../quantum-studio-backend/README.md` — Backend setup (required to use the extension)
 
 ---
 
 ## 📞 Support
 
-Contact: `support@quantumstudio.dev`
+`TODO(maintainer): confirm a support contact (the previous address, support@quantumstudio.dev, could not be verified).`
 
 ---
 
 ## 📄 License
 
-[Specify your license here]
+`TODO(maintainer): choose a license and add a LICENSE file.`
 
 ---
 
-**Last Updated**: 2026-09-26  
+**Last Updated**: 2026-11-08  
 **Status**: Active Development
