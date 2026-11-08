@@ -30,6 +30,32 @@ export interface CircuitMetadata {
     hasMeasurements: boolean;
     /** `qc.count_ops()` as `{ name: count }`. */
     ops: Record<string, number>;
+    /**
+     * V2 (GB): the source line of each instruction, parallel to `qc.data`; null
+     * where unknown. Optional: absent from runners older than V2-GB.
+     */
+    lines?: (SourceLine | null)[] | null;
+    /**
+     * V2 (F2): which characters of `textDraw` each instruction occupies; null
+     * when the runner could not map the drawing reliably.
+     */
+    drawingMap?: DrawingMapEntry[] | null;
+}
+
+/** Where an instruction came from in the user's code (1-based lines). */
+export interface SourceLine {
+    /** The innermost `<user_code>` line (the gate call). */
+    line: number;
+    /** Every `<user_code>` frame, innermost first (`callLines[0] === line`). */
+    callLines: number[];
+}
+
+/** One instruction's characters in `textDraw`. */
+export interface DrawingMapEntry {
+    /** Index in `qc.data` (and in `lines`). */
+    index: number;
+    /** `row`: 0-based line of `textDraw`; columns are 0-based code-point offsets, end exclusive. */
+    spans: { row: number; colStart: number; colEnd: number }[];
 }
 
 export interface ExtractionResult {

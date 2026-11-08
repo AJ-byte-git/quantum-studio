@@ -32,6 +32,10 @@
     --chart-muted: color-mix(in srgb, var(--vscode-charts-foreground) 35%, transparent);
     /* Not in the §11.1 table: drop shadows (formerly hardcoded black tints). */
     --shadow: var(--vscode-widget-shadow, transparent);
+    /* V2 F2: Canvas gates produced by the cursor line. High Contrast themes have
+       no find-match background but a find-match border, hence the outline. */
+    --gate-highlight: var(--vscode-editor-findMatchHighlightBackground);
+    --gate-highlight-border: var(--vscode-editor-findMatchHighlightBorder, transparent);
 }
 
 /* ── Base ───────────────────────────────────────────────────────────────── */
@@ -627,6 +631,14 @@ button { font-family: inherit; }
     min-width: 100%;
 }
 .drawing pre.is-placeholder { font-family: inherit; color: var(--desc); white-space: normal; width: auto; }
+/* Gate ↔ line mapping (V2 spec §5): spans built from the runner's drawingMap. */
+.drawing pre .gate-span.is-linked { cursor: pointer; }
+.drawing pre .gate-span.is-hover { background: var(--hover-bg); }
+.drawing pre .gate-span.is-hl {
+    background: var(--gate-highlight);
+    outline: 1px solid var(--gate-highlight-border);
+    outline-offset: -1px;
+}
 
 .large-circuit { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--desc); }
 #canvas-error { margin-bottom: 8px; }

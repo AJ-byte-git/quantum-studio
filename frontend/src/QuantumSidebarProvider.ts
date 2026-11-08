@@ -14,6 +14,7 @@ import { ChallengeService } from './services/ChallengeService';
 import { renderMarkdown } from './services/MarkdownRenderer';
 import { CircuitExtractorService, ANALYZE_OPS, AnalyzeOp } from './services/CircuitExtractorService';
 import { LiveCircuitController } from './services/LiveCircuitController';
+import { LineMappingController } from './services/LineMappingController';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
@@ -24,6 +25,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private readonly _extractor = new CircuitExtractorService();
   /** Live extract pipeline for Monitor + Canvas (spec §4). */
   private readonly _live: LiveCircuitController;
+  /** Gate ↔ source-line mapping: cursor highlight, click-to-line, gutter hints (V2 spec §5). */
+  private readonly _lines: LineMappingController;
   /** In-flight Analyze requests, keyed by the webview's requestId. */
   private readonly _analyzeRequests = new Map<string, AbortController>();
   /** Last `activeFile` payload posted, to skip identical re-posts. */
@@ -39,6 +42,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     this.logger = ErrorLogger.getInstance();
     this._live = new LiveCircuitController(
       this._extractor,
+      msg => { this._view?.webview.postMessage(msg); },
+      doc => this._isLiveEligible(doc),
+    );
+    this._lines = new LineMappingController(
+      this._live,
       msg => { this._view?.webview.postMessage(msg); },
       doc => this._isLiveEligible(doc),
     );
@@ -72,6 +80,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._lastActiveFileKey = undefined;
           this._postActiveFile();
           this._runLiveNow({ force: true });
+          this._lines.onWebviewReady();
           this._flushPendingShowSettings();
           break;
         }
@@ -214,6 +223,16 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         }
         case 'extractCancel': {
           this._live.cancel(Number(data.requestId));
+          break;
+        }
+        case 'circuitSelected': {
+          // Canvas's selected circuit (V2 spec §5): drives the gutter hints.
+          this._lines.onCircuitSelected(String(data.uri ?? ''), typeof data.name === 'string' ? data.name : null);
+          break;
+        }
+        case 'revealLine': {
+          // A mapped gate was clicked in Canvas: jump to its line.
+          this._lines.reveal(String(data.uri ?? ''), Number(data.line)).catch(err => this.logger.log('revealLine failed', err));
           break;
         }
         case 'analyzeRun': {
@@ -1478,6 +1497,7 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
   }
 
   public dispose(): void {
+    this._lines.dispose();
     this._live.dispose();
     this._analyzeRequests.forEach(c => c.abort());
     this._analyzeRequests.clear();

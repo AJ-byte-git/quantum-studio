@@ -1,25 +1,42 @@
 import * as vscode from 'vscode';
-import { CircuitExtractorService } from './CircuitExtractorService';
+import { CircuitExtractorService, CircuitMetadata } from './CircuitExtractorService';
 
 /** Trailing debounce for edits (spec §4, step 1). */
 const DEBOUNCE_MS = 300;
 
-/** Messages this controller posts to the webview (handoff §6.6). */
+/**
+ * Messages this controller posts to the webview (handoff §6.6). `version` is
+ * the document version the request was made for (V2-F2).
+ */
 export type ExtractMessage =
-    | { type: 'extractStart'; requestId: number; uri: string }
-    | { type: 'extractResult'; requestId: number; uri: string; circuits: unknown[]; elapsedMs: number }
+    | { type: 'extractStart'; requestId: number; uri: string; version: number }
+    | { type: 'extractResult'; requestId: number; uri: string; version: number; circuits: unknown[]; elapsedMs: number }
     | { type: 'extractError'; requestId: number; uri: string; error: string; code?: string }
     | { type: 'extractCancelled'; requestId: number; uri: string };
+
+/** The extraction Canvas shows for a file: its last successful one. */
+export interface ShownExtraction {
+    requestId: number;
+    /** Document version and text the extraction was made from. */
+    version: number;
+    text: string;
+    circuits: CircuitMetadata[];
+}
 
 interface InFlight {
     requestId: number;
     uri: string;
+    version: number;
     controller: AbortController;
 }
 
 /**
  * Live update pipeline for Monitor and Canvas (spec §4 "Live Update Pipeline"):
  * 300ms trailing debounce, skip-identical, latest-wins abort, user cancel.
+ *
+ * It also remembers, per file, which document version produced the
+ * extraction Canvas shows, so that line mapping (V2 spec §5) is only applied
+ * while that extraction still matches the document (`isCurrent`).
  */
 export class LiveCircuitController implements vscode.Disposable {
     private debounceTimer: NodeJS.Timeout | undefined;
@@ -27,6 +44,11 @@ export class LiveCircuitController implements vscode.Disposable {
     private inFlight: InFlight | undefined;
     /** Last text *requested* per document URI (skip-identical, spec §4 step 2). */
     private readonly lastRequested = new Map<string, string>();
+    /** Last successful extraction per document URI (what Canvas shows). */
+    private readonly shown = new Map<string, ShownExtraction>();
+    private readonly settledEmitter = new vscode.EventEmitter<string>();
+    /** Fires with the URI whenever a request for that file starts or ends (any outcome). */
+    readonly onDidSettle = this.settledEmitter.event;
 
     constructor(
         private readonly extractor: CircuitExtractorService,
@@ -50,6 +72,7 @@ export class LiveCircuitController implements vscode.Disposable {
 
         const uri = doc.uri.toString();
         const text = doc.getText();
+        const version = doc.version;
         if (!opts.force && this.lastRequested.get(uri) === text) return;
         this.lastRequested.set(uri, text);
 
@@ -60,13 +83,17 @@ export class LiveCircuitController implements vscode.Disposable {
         const prev = this.inFlight;
         if (prev) {
             prev.controller.abort();
-            if (prev.uri !== uri) this.lastRequested.delete(prev.uri);
+            if (prev.uri !== uri) {
+                this.lastRequested.delete(prev.uri);
+                this.settledEmitter.fire(prev.uri);
+            }
         }
 
         const requestId = ++this.requestSeq;
         const controller = new AbortController();
-        this.inFlight = { requestId, uri, controller };
-        this.post({ type: 'extractStart', requestId, uri });
+        this.inFlight = { requestId, uri, version, controller };
+        this.post({ type: 'extractStart', requestId, uri, version });
+        this.settledEmitter.fire(uri);
 
         const startedAt = Date.now();
         this.extractor.extractCircuits(text, controller.signal).then(result => {
@@ -76,14 +103,17 @@ export class LiveCircuitController implements vscode.Disposable {
             if (result.cancelled) return;
 
             if (result.success) {
-                this.post({ type: 'extractResult', requestId, uri, circuits: result.circuits, elapsedMs: Date.now() - startedAt });
+                this.shown.set(uri, { requestId, version, text, circuits: result.circuits });
+                this.post({ type: 'extractResult', requestId, uri, version, circuits: result.circuits, elapsedMs: Date.now() - startedAt });
             } else {
                 this.post({ type: 'extractError', requestId, uri, error: result.error || 'Circuit extraction failed.', code: result.code });
             }
+            this.settledEmitter.fire(uri);
         }, err => {
             if (this.inFlight?.requestId !== requestId) return;
             this.inFlight = undefined;
             this.post({ type: 'extractError', requestId, uri, error: String(err?.message || err), code: undefined });
+            this.settledEmitter.fire(uri);
         });
     }
 
@@ -94,6 +124,26 @@ export class LiveCircuitController implements vscode.Disposable {
         this.inFlight = undefined;
         cur.controller.abort();
         this.post({ type: 'extractCancelled', requestId, uri: cur.uri });
+        this.settledEmitter.fire(cur.uri);
+    }
+
+    /** The extraction Canvas shows for `uri` (its last successful one), if any. */
+    getShown(uri: string): ShownExtraction | undefined {
+        return this.shown.get(uri);
+    }
+
+    /**
+     * True while the extraction Canvas shows for `doc` was made from exactly its
+     * current content: same document version, or (after an undo back to the
+     * same text, which skip-identical does not re-request) the same text.
+     * False while Canvas is stale: edited since (including while the request
+     * for the edit is in flight), syntax error, cancelled, runner busy. A
+     * forced re-run of unchanged text keeps it current.
+     */
+    isCurrent(doc: vscode.TextDocument): boolean {
+        const shown = this.shown.get(doc.uri.toString());
+        if (!shown) return false;
+        return shown.version === doc.version || shown.text === doc.getText();
     }
 
     /** Signed out: stop everything and forget what was requested. */
@@ -102,10 +152,14 @@ export class LiveCircuitController implements vscode.Disposable {
         this.inFlight?.controller.abort();
         this.inFlight = undefined;
         this.lastRequested.clear();
+        const uris = [...this.shown.keys()];
+        this.shown.clear();
+        uris.forEach(uri => this.settledEmitter.fire(uri));
     }
 
     dispose(): void {
         this.reset();
+        this.settledEmitter.dispose();
     }
 
     private clearDebounce(): void {
