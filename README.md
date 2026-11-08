@@ -55,6 +55,7 @@ The sidebar has five tabs: **Monitor**, **Canvas**, **Analyze**, **Chat** and **
 ### Canvas
 - **Live circuit diagram**: Qiskit's own text drawing, refreshed automatically a moment after you stop typing
 - **Never blank**: keeps showing the last valid circuit while you are mid-edit
+- **Gate ↔ line linking**: put the cursor on a line and its gates light up in the drawing; click a gate to jump to the line that made it. A thin bar marks the lines that produce gates (setting `quantumStudio.canvas.lineHints`)
 
 ### Analyze
 Four cards that run on the selected circuit:
@@ -133,6 +134,7 @@ quantum-studio/ (VS Code Extension - TypeScript)
 │   │   ├── services/
 │   │   │   ├── CircuitExtractorService.ts   # Backend client for /api/circuit/*
 │   │   │   ├── LiveCircuitController.ts     # Debounced live extraction
+│   │   │   ├── LineMappingController.ts     # Gate ↔ line: cursor highlight, click-to-line, line hints
 │   │   │   ├── AuthService.ts               # Keycloak sign-in via the backend
 │   │   │   ├── AIService.ts                 # Chat client
 │   │   │   └── ...other services
