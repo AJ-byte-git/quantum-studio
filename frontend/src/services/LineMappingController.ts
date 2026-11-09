@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { CircuitMetadata } from './CircuitExtractorService';
+import { CircuitMetadata, collectSourceLines } from './CircuitExtractorService';
 import { LiveCircuitController } from './LiveCircuitController';
 
 /** Debounce for cursor moves before Canvas highlights follow (V2 spec §5). */
@@ -125,16 +125,15 @@ export class LineMappingController implements vscode.Disposable {
         }
     }
 
-    /** Lines a cursor can be on to highlight something: every `callLines` entry. */
+    /**
+     * Lines a cursor can be on to highlight something: every `callLines`
+     * entry, and the lines inside control-flow blocks (`bodyLines`, V2-F3).
+     */
     private hintRanges(circuit: CircuitMetadata, doc: vscode.TextDocument): vscode.Range[] {
-        const lines = new Set<number>();
-        for (const origin of circuit.lines || []) {
-            if (!origin) continue;
-            for (const n of origin.callLines || [origin.line]) {
-                if (Number.isInteger(n) && n >= 1 && n <= doc.lineCount) lines.add(n);
-            }
-        }
-        return [...lines].sort((a, b) => a - b).map(n => new vscode.Range(n - 1, 0, n - 1, 0));
+        const all = new Set<number>();
+        for (const origin of circuit.lines || []) collectSourceLines(origin, all);
+        const lines = [...all].filter(n => n >= 1 && n <= doc.lineCount);
+        return lines.sort((a, b) => a - b).map(n => new vscode.Range(n - 1, 0, n - 1, 0));
     }
 
     private postCursor(): void {

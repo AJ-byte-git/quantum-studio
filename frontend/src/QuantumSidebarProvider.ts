@@ -15,6 +15,7 @@ import { renderMarkdown } from './services/MarkdownRenderer';
 import { CircuitExtractorService, ANALYZE_OPS, AnalyzeOp } from './services/CircuitExtractorService';
 import { LiveCircuitController } from './services/LiveCircuitController';
 import { LineMappingController } from './services/LineMappingController';
+import { DiagnosticsController } from './services/DiagnosticsController';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
@@ -27,12 +28,16 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private readonly _live: LiveCircuitController;
   /** Gate ↔ source-line mapping: cursor highlight, click-to-line, gutter hints (V2 spec §5). */
   private readonly _lines: LineMappingController;
+  /** Quantum lint squiggles + Problems entries (V2 spec §6). */
+  private readonly _diagnostics: DiagnosticsController;
   /** In-flight Analyze requests, keyed by the webview's requestId. */
   private readonly _analyzeRequests = new Map<string, AbortController>();
   /** Last `activeFile` payload posted, to skip identical re-posts. */
   private _lastActiveFileKey: string | undefined;
   /** showSettings() arrived while the webview was hidden/unloaded; deliver once it is ready. */
   private _pendingShowSettings = false;
+  /** prefillChat() arrived while the webview was hidden/unloaded; deliver once it is ready. */
+  private _pendingChatPrefill: string | undefined;
 
   constructor(
     private readonly _extensionUri: vscode.Uri,
@@ -46,6 +51,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       doc => this._isLiveEligible(doc),
     );
     this._lines = new LineMappingController(
+      this._live,
+      msg => { this._view?.webview.postMessage(msg); },
+      doc => this._isLiveEligible(doc),
+    );
+    this._diagnostics = new DiagnosticsController(
       this._live,
       msg => { this._view?.webview.postMessage(msg); },
       doc => this._isLiveEligible(doc),
@@ -81,7 +91,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._postActiveFile();
           this._runLiveNow({ force: true });
           this._lines.onWebviewReady();
+          this._diagnostics.onWebviewReady();
           this._flushPendingShowSettings();
+          this._flushPendingChatPrefill();
           break;
         }
         case 'openLesson': {
@@ -252,6 +264,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         this.updateDetection();
         this._runLiveNow();
         this._flushPendingShowSettings();
+        this._flushPendingChatPrefill();
       }
     });
 
@@ -315,6 +328,31 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     if (!this._pendingShowSettings || !this._view) return;
     this._pendingShowSettings = false;
     this._view.webview.postMessage({ type: 'showSettings' });
+  }
+
+  /**
+   * Opens Chat with `text` typed into the input (V2-F3 quick fix). Nothing is
+   * sent: the user reviews the text and presses Send.
+   */
+  public prefillChat(text: string): void {
+    if (this._view?.visible) {
+      this._view.webview.postMessage({ type: 'chatPrefill', text });
+      return;
+    }
+    // A hidden webview view is unloaded; a message posted now would be lost.
+    this._pendingChatPrefill = text;
+    if (this._view) {
+      this._view.show?.(true);
+    } else {
+      vscode.commands.executeCommand(`${QuantumSidebarProvider.viewType}.focus`);
+    }
+  }
+
+  private _flushPendingChatPrefill(): void {
+    if (this._pendingChatPrefill === undefined || !this._view) return;
+    const text = this._pendingChatPrefill;
+    this._pendingChatPrefill = undefined;
+    this._view.webview.postMessage({ type: 'chatPrefill', text });
   }
 
   /** Posts `activeFile` for the given (default: active) editor, if it changed. */
@@ -1005,6 +1043,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 case 'lessonCompleted':
                     handleLessonCompleted(msg);
                     break;
+                case 'chatPrefill':
+                    handleChatPrefill(msg);
+                    break;
             }
         });
 
@@ -1385,6 +1426,20 @@ function showDetail(msg) {
             vscode.postMessage({ type: 'chatMessage', text, isSocratic, apiKeyId });
         }
 
+        // Quick fix "Ask Quantum Studio Chat about this" (V2-F3): show Chat and type the
+        // question into the input. Set through .value (never innerHTML) and never sent.
+        function handleChatPrefill(msg) {
+            if (typeof msg.text !== 'string') return;
+            if (window.switchTab) window.switchTab('chat');
+            const input = document.getElementById('chat-input');
+            if (!input) return;
+            input.value = msg.text;
+            input.style.height = 'auto';
+            input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+        }
+
         function toggleContextPreview() {
             const modal = document.getElementById('context-preview-modal');
             const isVisible = modal.style.display === 'flex';
@@ -1497,6 +1552,7 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
   }
 
   public dispose(): void {
+    this._diagnostics.dispose();
     this._lines.dispose();
     this._live.dispose();
     this._analyzeRequests.forEach(c => c.abort());

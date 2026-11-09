@@ -26,6 +26,8 @@
     --success: var(--vscode-testing-iconPassed);
     --warning: var(--vscode-editorWarning-foreground);
     --error: var(--vscode-errorForeground);
+    /* V2 F3: Info diagnostics in the Monitor card (Warning and Error reuse the two above). */
+    --info: var(--vscode-editorInfo-foreground);
     --badge-bg: var(--vscode-badge-background);
     --badge-fg: var(--vscode-badge-foreground);
     --chart-primary: var(--vscode-charts-blue);
@@ -591,6 +593,17 @@ button { font-family: inherit; }
 .diagnostic-list { list-style: none; margin: 0; padding: 0; }
 .diagnostic { display: flex; align-items: flex-start; gap: 6px; font-size: 0.85em; padding: 3px 0; word-wrap: break-word; }
 .diagnostic .codicon { color: var(--warning); font-size: 14px; flex-shrink: 0; margin-top: 1px; }
+/* V2 F3: one icon colour per severity; an entry with a line is a button that reveals it. */
+.diagnostic.is-error .codicon { color: var(--error); }
+.diagnostic.is-warning .codicon { color: var(--warning); }
+.diagnostic.is-info .codicon { color: var(--info); }
+.diagnostic-link {
+    display: flex; align-items: flex-start; gap: 6px; width: 100%;
+    background: none; border: 0; padding: 0; margin: 0;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.diagnostic-link:hover .diagnostic-text { text-decoration: underline; }
+.diagnostic-line { color: var(--desc); white-space: nowrap; margin-left: auto; padding-left: 6px; }
 
 .error-box {
     border-left: 3px solid var(--error);

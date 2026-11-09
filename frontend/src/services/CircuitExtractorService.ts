@@ -40,6 +40,26 @@ export interface CircuitMetadata {
      * when the runner could not map the drawing reliably.
      */
     drawingMap?: DrawingMapEntry[] | null;
+    /**
+     * V2 (F3): the line of `qc = QuantumCircuit(...)` (1-based), or null when
+     * unknown. Circuit-wide diagnostics are anchored here.
+     */
+    creationLine?: number | null;
+    /** V2 (F3): the runner's quantum lint results for this circuit. Absent from older runners. */
+    diagnostics?: CircuitDiagnostic[];
+}
+
+/** One rule result from the runner (`diagnostics.py`; ids are stable contract values). */
+export interface CircuitDiagnostic {
+    /** Rule id, e.g. `gate-after-measure`. */
+    rule: string;
+    severity: 'error' | 'warning' | 'info';
+    /** Plain English, no circuit name. */
+    message: string;
+    /** 1-based source line, or null for the Monitor card only. */
+    line: number | null;
+    /** Qubit indices involved. */
+    qubits: number[];
 }
 
 /** Where an instruction came from in the user's code (1-based lines). */
@@ -48,6 +68,24 @@ export interface SourceLine {
     line: number;
     /** Every `<user_code>` frame, innermost first (`callLines[0] === line`). */
     callLines: number[];
+    /**
+     * V2 (F3), control-flow instructions only: one list per block of the
+     * operation (`if` / `else`, loop body, switch cases), each parallel to
+     * that block's instructions and shaped like `lines` (blocks nest).
+     */
+    bodyLines?: (SourceLine | null)[][];
+}
+
+/** Every source line an instruction is attributed to: its call chain and, recursively, its body. */
+export function collectSourceLines(origin: SourceLine | null | undefined, into: Set<number>): void {
+    if (!origin) return;
+    for (const n of origin.callLines || [origin.line]) {
+        if (Number.isInteger(n)) into.add(n);
+    }
+    if (Number.isInteger(origin.line)) into.add(origin.line);
+    for (const block of origin.bodyLines || []) {
+        for (const inner of block || []) collectSourceLines(inner, into);
+    }
 }
 
 /** One instruction's characters in `textDraw`. */
@@ -64,6 +102,10 @@ export interface ExtractionResult {
     error: string | null;
     /** Machine-readable error code (spec §12.2, or a client-side code below). */
     code?: string;
+    /** V2 (F3): 1-based line of a runtime error in the user's code (never for syntax errors). */
+    line?: number;
+    /** V2 (F3): diagnostics rule id of the error, e.g. `compose-width`; absent for other runtime errors. */
+    rule?: string;
     /** True when the caller's AbortSignal fired (user cancel or superseded request). */
     cancelled?: boolean;
 }
@@ -109,7 +151,7 @@ const ANALYZE_TIMEOUT_MS = 30_000;
 type PostOutcome<T> =
     | { kind: 'ok'; data: T }
     | { kind: 'cancelled' }
-    | { kind: 'error'; error: string; code: string; status?: number };
+    | { kind: 'error'; error: string; code: string; status?: number; line?: number; rule?: string };
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
@@ -126,7 +168,7 @@ export class CircuitExtractorService {
             return { success: false, circuits: [], error: null, cancelled: true };
         }
         if (out.kind === 'error') {
-            return { success: false, circuits: [], error: out.error, code: out.code };
+            return { success: false, circuits: [], error: out.error, code: out.code, line: out.line, rule: out.rule };
         }
         const data = out.data;
         if (!data || !Array.isArray(data.circuits)) {
@@ -213,7 +255,9 @@ export class CircuitExtractorService {
             if (!res.ok) {
                 const code = (parsed && typeof parsed.code === 'string' && parsed.code) || CLIENT_ERROR_CODES.httpError;
                 const error = (parsed && (parsed.error || parsed.message)) || `Request failed (HTTP ${res.status}).`;
-                return { kind: 'error', error: String(error), code, status: res.status };
+                const line = parsed && Number.isInteger(parsed.line) && parsed.line > 0 ? parsed.line : undefined;
+                const rule = parsed && typeof parsed.rule === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(parsed.rule) ? parsed.rule : undefined;
+                return { kind: 'error', error: String(error), code, status: res.status, line, rule };
             }
             if (parsed === undefined) {
                 return { kind: 'error', error: 'The backend returned an invalid response.', code: CLIENT_ERROR_CODES.invalidResponse, status: res.status };
