@@ -191,6 +191,10 @@ context.subscriptions.push(
 - Type "Quantum Studio: My Command"
 - Press Enter
 
+### Adding a Diagnostics Rule
+
+The quantum lint rules run in the backend's qiskit-runner, not in the extension: add the rule there (`qiskit-runner/diagnostics.py` plus its cases in `test_diagnostics.py`; the steps are in the backend's CONTRIBUTING.md). The extension needs no change: `DiagnosticsController` publishes whatever `diagnostics` the runner returns, severity and all, and the Monitor card lists it. Only add the new rule id to the description of `quantumStudio.diagnostics.disabledRules` in `package.json`, so users can find the id to mute it.
+
 ### Adding Backend Integration
 
 For new backend endpoints:
@@ -244,7 +248,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
 ### Automated Tests
 
-There are no tests yet. `npm run test` is wired to `vscode-test`, but its `pretest` step runs `npm run lint`, which currently fails (see [Linting](#linting)), so it does not run today.
+`npm run test:unit` runs the stubbed unit tests in `frontend/test/` (no VS Code needed; see FRONTEND_ARCHITECTURE.md → Testing). Add a test there when you change `DiagnosticsController`, `LiveCircuitController` or the Monitor card.
+
+There are no VS Code integration tests yet. `npm run test` is wired to `vscode-test`, but its `pretest` step runs `npm run lint`, which currently fails (see [Linting](#linting)), so it does not run today.
 
 ### Manual Testing Checklist
 

@@ -48,14 +48,14 @@ The sidebar has five tabs: **Monitor**, **Canvas**, **Analyze**, **Chat** and **
 
 ### Monitor
 - **Live metrics** for the circuit in the active Python file: qubits, gates, depth, T-gates and two-qubit gates
-- **Diagnostics**: unused qubits, and a warning when the depth is large enough to be slow to simulate
+- **Quantum diagnostics**: quantum-specific mistakes (a gate after a measurement, a classical bit overwritten before it is read, an unused qubit, a depth that is slow to simulate, …) are listed here, underlined in the editor and shown in the Problems panel; a quick fix hands the line to the Chat tab, and you can switch them off or mute rules with `quantumStudio.diagnostics.enabled` / `quantumStudio.diagnostics.disabledRules`
 - **Multi-circuit files**: a selector appears when a file defines more than one circuit, and the choice is shared with Canvas and Analyze
 - **Error resilience**: while the code has an error, the last valid result stays on screen
 
 ### Canvas
 - **Live circuit diagram**: Qiskit's own text drawing, refreshed automatically a moment after you stop typing
 - **Never blank**: keeps showing the last valid circuit while you are mid-edit
-- **Gate ↔ line linking**: put the cursor on a line and its gates light up in the drawing; click a gate to jump to the line that made it. A thin bar marks the lines that produce gates (setting `quantumStudio.canvas.lineHints`)
+- **Gate ↔ line linking**: put the cursor on a line and its gates light up in the drawing (also for lines inside `if`/`for`/`while` blocks); click a gate to jump to the line that made it. A thin bar marks the lines that produce gates (setting `quantumStudio.canvas.lineHints`)
 
 ### Analyze
 Four cards that run on the selected circuit:
@@ -135,6 +135,7 @@ quantum-studio/ (VS Code Extension - TypeScript)
 │   │   │   ├── CircuitExtractorService.ts   # Backend client for /api/circuit/*
 │   │   │   ├── LiveCircuitController.ts     # Debounced live extraction
 │   │   │   ├── LineMappingController.ts     # Gate ↔ line: cursor highlight, click-to-line, line hints
+│   │   │   ├── DiagnosticsController.ts     # Quantum diagnostics: squiggles, Problems entries, quick fix
 │   │   │   ├── AuthService.ts               # Keycloak sign-in via the backend
 │   │   │   ├── AIService.ts                 # Chat client
 │   │   │   └── ...other services
