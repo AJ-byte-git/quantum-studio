@@ -406,19 +406,24 @@
         if (!on) return;
         const err = s.error;
         let text = err.message;
+        let hint = err.code === 'RUNNER_UNAVAILABLE' ? RUNNER_HINT : null;
         if (err.code === 'RUNNER_BUSY') text = 'Runner busy, try again.';
         if (err.code === 'UNBOUND_PARAMETERS') {
             const names = Array.isArray(err.parameters) && err.parameters.length ? err.parameters : null;
             const list = names
                 ? names.slice(0, NAMES_SHOWN).join(', ') + (names.length > NAMES_SHOWN ? ' and ' + (names.length - NAMES_SHOWN) + ' more' : '')
                 : null;
-            // Decision D2: parameter controls come with F4.
-            text = (list ? 'This circuit has unbound parameters: ' + list + '.' : text.replace(/\.?$/, '.')) + ' Parameter controls arrive with F4';
+            // Until the parameter controls exist (F4 will point at them), say how to bind in code.
+            // The key is the parameter's name as a string, which assign_parameters accepts
+            // whatever the user's Python variable is called.
+            text = (list ? 'This circuit has unbound parameters: ' + list + '.' : text.replace(/\.?$/, '.'))
+                + ' Assign values in code to step through it, for example:';
+            hint = (s.circuit || 'qc') + '.assign_parameters({' + (names ? JSON.stringify(names[0]) + ': 0.5' : '…') + '})';
         }
         const retry = el('button', { className: 'link-btn', text: 'Try again', attrs: { type: 'button' } });
         retry.addEventListener('click', () => refresh(activeUri()));
         errorBox.append(el('div', { className: 'analyze-error' }, [icon('warning'), el('span', { text })]));
-        if (err.code === 'RUNNER_UNAVAILABLE') errorBox.appendChild(el('code', { className: 'error-hint', text: RUNNER_HINT }));
+        if (hint) errorBox.appendChild(el('code', { className: 'error-hint', text: hint }));
         if (err.code !== 'LIMIT_EXCEEDED' && err.code !== 'UNBOUND_PARAMETERS') errorBox.appendChild(retry);
     }
 

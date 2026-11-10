@@ -340,12 +340,16 @@ test('webview: the Canvas Refresh button re-inspects in Step mode and re-extract
     assert.strictEqual(env.of('inspectRun').slice(-1)[0].refresh, true);
 });
 
-test('webview: an error keeps the Live drawing and shows the message as text (unbound parameters: D2 wording)', () => {
+test('webview: an error keeps the Live drawing and shows the message as text (unbound parameters: how to bind in code)', () => {
     const env = loadWebview();
     env.$('canvas-mode-step').click();
     env.answer({ ok: false, code: 'UNBOUND_PARAMETERS', error: 'This circuit has unbound parameters: θ', parameters: ['θ', '<img src=x onerror=alert(1)>'] });
     const panel = env.$('inspector-panel');
-    assert.ok(panel.textContent.includes('This circuit has unbound parameters: θ, <img src=x onerror=alert(1)>. Parameter controls arrive with F4'));
+    assert.ok(panel.textContent.includes('This circuit has unbound parameters: θ, <img src=x onerror=alert(1)>. '
+        + 'Assign values in code to step through it, for example:'), panel.textContent);
+    const example = panel.find(c => c.tagName === 'CODE')[0];
+    assert.strictEqual(example.textContent, 'qc.assign_parameters({"θ": 0.5})');
+    assert.ok(!panel.textContent.includes('F4'), 'no internal feature ids in user-facing text');
     assert.strictEqual(panel.find(c => c.tagName === 'IMG').length, 0);
     assert.strictEqual(env.$('inspector-scrubber').hidden, true);
     // Live behaviour of the drawing: a click reveals the line.
