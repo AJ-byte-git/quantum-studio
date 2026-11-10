@@ -45,9 +45,11 @@ function createStub() {
             getConfiguration() { return { get: (key, dflt) => (key in settings ? settings[key] : dflt) }; },
             onDidChangeTextDocument: makeEvent(),
             onDidCloseTextDocument: makeEvent(),
+            onDidOpenTextDocument: makeEvent(),
+            onDidSaveTextDocument: makeEvent(),
             onDidChangeConfiguration: makeEvent(),
         },
-        window: {},
+        window: { onDidChangeActiveTextEditor: makeEvent(), onDidChangeVisibleTextEditors: makeEvent() },
     };
     return stub;
 }

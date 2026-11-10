@@ -41,15 +41,21 @@ export function readDiagnosticsSettings(): DiagnosticsSettings {
  *   line (code `runtime-error`). Syntax errors are not added: Pylance already
  *   underlines them.
  *
- * Staleness (same rule as line mapping): circuit diagnostics apply only while
- * the extraction Canvas shows matches the document (`LiveCircuitController.isCurrent`).
- * While it does not (edited, syntax error, cancelled, busy, runner down) the
- * file's entries are cleared. The one exception is the runtime error of the
- * latest run, shown while the document is still what that run was made from.
+ * Staleness: circuit diagnostics are *replaced* by the runner's fresh ones
+ * whenever the extraction Canvas shows matches the document
+ * (`LiveCircuitController.isCurrent`). While it does not (edited, syntax error,
+ * cancelled, busy, runner down) the last ones are *kept* and follow the edits:
+ * a diagnostic moves with its line when lines are inserted or deleted above it
+ * and is dropped when its own line is changed (`shiftLine`), so none ever
+ * points at a line that is not the one the runner meant. Closing a file, or
+ * signing out, forgets them. The runtime error of the latest run is shown
+ * while the document is still what that run was made from.
  */
 export class DiagnosticsController implements vscode.Disposable {
     private readonly collection = vscode.languages.createDiagnosticCollection('quantumStudio');
     private readonly disposables: vscode.Disposable[] = [];
+    /** The last fresh circuit diagnostics per document URI, with lines kept in step with edits. */
+    private readonly kept = new Map<string, KeptDiagnostic[]>();
 
     constructor(
         private readonly live: LiveCircuitController,
@@ -59,8 +65,21 @@ export class DiagnosticsController implements vscode.Disposable {
         this.disposables.push(
             this.collection,
             live.onDidSettle(uri => this.refreshUri(uri)),
-            vscode.workspace.onDidChangeTextDocument(e => this.refresh(e.document)),
-            vscode.workspace.onDidCloseTextDocument(doc => this.collection.delete(doc.uri)),
+            vscode.workspace.onDidChangeTextDocument(e => {
+                this.followEdit(e.document, e.contentChanges);
+                this.refresh(e.document);
+            }),
+            vscode.workspace.onDidCloseTextDocument(doc => {
+                this.kept.delete(doc.uri.toString());
+                this.collection.delete(doc.uri);
+            }),
+            // Closing a file clears its entries, but reopening it starts no extraction
+            // (the same text is "identical", so nothing settles): the shown extraction is
+            // still current, so publish from it when a file opens or becomes visible.
+            vscode.workspace.onDidOpenTextDocument(doc => this.refresh(doc)),
+            vscode.workspace.onDidSaveTextDocument(doc => this.refresh(doc)),
+            vscode.window.onDidChangeActiveTextEditor(editor => { if (editor) this.refresh(editor.document); }),
+            vscode.window.onDidChangeVisibleTextEditors(editors => editors.forEach(e => this.refresh(e.document))),
             vscode.workspace.onDidChangeConfiguration(e => {
                 if (!e.affectsConfiguration(SETTINGS_SECTION)) return;
                 this.postConfig();
@@ -88,37 +107,71 @@ export class DiagnosticsController implements vscode.Disposable {
         if (doc) this.refresh(doc);
     }
 
+    /** An edit: move the kept diagnostics of that document with their lines (dropping the edited ones). */
+    private followEdit(doc: vscode.TextDocument, changes: readonly { range: vscode.Range; text: string }[]): void {
+        const uri = doc.uri.toString();
+        const list = this.kept.get(uri);
+        if (!list || !changes || !changes.length) return;
+        const moved: KeptDiagnostic[] = [];
+        for (const item of list) {
+            const line0 = shiftLine(item.line - 1, changes);
+            if (line0 !== null) moved.push({ ...item, line: line0 + 1 });
+        }
+        this.kept.set(uri, moved);
+    }
+
     /** Recompute the entries of one document (or clear them). */
     refresh(doc: vscode.TextDocument): void {
         if (doc.languageId !== 'python') return;
+        const uri = doc.uri.toString();
         const settings = readDiagnosticsSettings();
-        const list = settings.enabled && this.isEligible(doc) ? this.compute(doc, settings) : [];
+        if (!settings.enabled || !this.isEligible(doc)) {
+            this.kept.delete(uri);
+            this.collection.delete(doc.uri);
+            return;
+        }
+        const list = this.compute(doc, settings);
         if (list.length) this.collection.set(doc.uri, list); else this.collection.delete(doc.uri);
     }
 
     private compute(doc: vscode.TextDocument, settings: DiagnosticsSettings): vscode.Diagnostic[] {
         const muted = new Set(settings.disabledRules);
+        const uri = doc.uri.toString();
 
-        const failure = this.live.getCurrentFailure(doc);
-        if (failure) {
-            // The latest run failed. A runtime error gets its line; any other
-            // failure leaves nothing to show, and the older circuits are stale.
-            // The runner names a few runtime errors (`compose-width`); the rest are `runtime-error`.
-            const rule = failure.rule || RUNTIME_ERROR_RULE;
-            if (!failure.line || muted.has(rule)) return [];
-            const d = this.make(doc, failure.line, 'error', stripLineSuffix(failure.error), rule);
-            return d ? [d] : [];
+        // Fresh circuit diagnostics replace the kept ones; while the extraction is
+        // stale (edited, syntax error, cancelled, busy, runner down) the kept ones stay.
+        if (!this.live.getCurrentFailure(doc) && this.live.isCurrent(doc)) {
+            const circuits: CircuitMetadata[] = this.live.getShown(uri)?.circuits || [];
+            const named = circuits.length > 1;
+            const fresh: KeptDiagnostic[] = [];
+            for (const circuit of circuits) {
+                for (const item of circuit.diagnostics || []) {
+                    if (!Number.isInteger(item.line)) continue;
+                    fresh.push({
+                        line: item.line as number,
+                        severity: item.severity,
+                        message: named ? `${circuit.name}: ${item.message}` : item.message,
+                        rule: item.rule,
+                    });
+                }
+            }
+            this.kept.set(uri, fresh);
         }
-        if (!this.live.isCurrent(doc)) return [];
 
-        const circuits: CircuitMetadata[] = this.live.getShown(doc.uri.toString())?.circuits || [];
-        const named = circuits.length > 1;
         const out: vscode.Diagnostic[] = [];
-        for (const circuit of circuits) {
-            for (const item of circuit.diagnostics || []) {
-                if (muted.has(item.rule) || !Number.isInteger(item.line)) continue;
-                const message = named ? `${circuit.name}: ${item.message}` : item.message;
-                const d = this.make(doc, item.line as number, item.severity, message, item.rule);
+        for (const item of this.kept.get(uri) || []) {
+            if (muted.has(item.rule)) continue;
+            const d = this.make(doc, item.line, item.severity, item.message, item.rule);
+            if (d) out.push(d);
+        }
+
+        // A runtime error of the latest run gets its own line; any other failure adds nothing.
+        // The runner names a few runtime errors (`compose-width`); the rest are `runtime-error`.
+        const failure = this.live.getCurrentFailure(doc);
+        if (failure && failure.line) {
+            const rule = failure.rule || RUNTIME_ERROR_RULE;
+            if (!muted.has(rule)) {
+                const d = this.make(doc, failure.line, 'error', stripLineSuffix(failure.error), rule);
                 if (d) out.push(d);
             }
         }
@@ -139,6 +192,37 @@ export class DiagnosticsController implements vscode.Disposable {
     dispose(): void {
         this.disposables.forEach(d => d.dispose());
     }
+}
+
+/** A circuit diagnostic kept between extractions; `line` is 1-based and follows edits. */
+interface KeptDiagnostic {
+    line: number;
+    severity: CircuitDiagnostic['severity'];
+    message: string;
+    rule: string;
+}
+
+/**
+ * Where line `line0` (0-based) of a document went after `changes` (one edit
+ * event; all ranges refer to the text before it), or `null` if the line itself
+ * was changed. Lines above every change stay; lines below move by the number
+ * of lines the change added or removed. A change that replaces whole lines
+ * (starts and ends at column 0, and its text is empty or ends with a newline)
+ * only touches the lines it replaces: inserting or deleting lines does not
+ * touch the line that follows.
+ */
+export function shiftLine(line0: number, changes: readonly { range: { start: { line: number; character: number }; end: { line: number; character: number } }; text: string }[]): number | null {
+    let delta = 0;
+    for (const { range, text } of changes) {
+        const first = range.start.line;
+        const last = range.end.line;
+        const added = (text.match(/\n/g) || []).length;
+        const wholeLines = range.start.character === 0 && range.end.character === 0 && (text === '' || text.endsWith('\n'));
+        const lastTouched = wholeLines ? last - 1 : last;
+        if (line0 >= first && line0 <= lastTouched) return null;
+        if (line0 > lastTouched) delta += added - (last - first);
+    }
+    return line0 + delta;
 }
 
 const SEVERITY: Record<CircuitDiagnostic['severity'], vscode.DiagnosticSeverity> = {

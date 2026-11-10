@@ -6,7 +6,7 @@ const { install, makeDoc } = require('./vscode-stub');
 
 const vscode = install();
 const OUT = path.join(__dirname, '..', '..', 'out', 'services');
-const { DiagnosticsController, DiagnosticsCodeActionProvider, buildChatQuestion, stripLineSuffix, DIAGNOSTICS_SOURCE } =
+const { DiagnosticsController, DiagnosticsCodeActionProvider, buildChatQuestion, stripLineSuffix, shiftLine, DIAGNOSTICS_SOURCE } =
     require(path.join(OUT, 'DiagnosticsController.js'));
 const { LiveCircuitController } = require(path.join(OUT, 'LiveCircuitController.js'));
 
@@ -87,17 +87,65 @@ test('several circuits: messages are prefixed with the circuit name; null line g
     assert.deepStrictEqual(t.entries().map(d => d.message), ['bell: q0 is used after measurement']);
 });
 
-test('stale document: the collection is cleared for the file', () => {
+test('stale document: the last diagnostics are kept (not cleared) and replaced by the next fresh result', () => {
     const t = setup();
     t.live.shown = { circuits: [circuit('qc', [D('depth', 'info', 'x', 2)])] };
     t.live.settle(t.doc.uri.toString());
     assert.strictEqual(t.entries().length, 1);
     t.live.current = false;                       // edited / syntax error / busy / cancelled
-    vscode.workspace.onDidChangeTextDocument.fire({ document: t.doc });
-    assert.strictEqual(t.entries().length, 0);
-    t.live.current = true;                        // fixed again (or undo to the same text)
-    vscode.workspace.onDidChangeTextDocument.fire({ document: t.doc });
+    vscode.workspace.onDidChangeTextDocument.fire({ document: t.doc, contentChanges: [] });
     assert.strictEqual(t.entries().length, 1);
+    t.live.shown = { circuits: [circuit('qc', [])] };   // the next successful run says: nothing any more
+    t.live.current = true;
+    t.live.settle(t.doc.uri.toString());
+    assert.strictEqual(t.entries().length, 0);
+    t.live.shown = { circuits: [circuit('qc', [D('depth', 'info', 'x', 2)])] };
+    t.live.settle(t.doc.uri.toString());
+    assert.strictEqual(t.entries().length, 1);
+});
+
+test('stale: kept diagnostics move with inserted/deleted lines above them and are dropped when their line is edited', () => {
+    const t = setup();
+    t.live.shown = { circuits: [circuit('qc', [D('gate-after-measure', 'warning', 'q0 is used after measurement', 5), D('unused-qubit', 'info', 'Qubit 2 unused', 2)])] };
+    t.live.settle(t.doc.uri.toString());
+    t.live.current = false;
+    const edit = (text, changes) => { t.doc.text = text; t.doc.version++; vscode.workspace.onDidChangeTextDocument.fire({ document: t.doc, contentChanges: changes }); };
+    const lines = () => t.entries().map(d => [d.code, d.range.start.line + 1]).sort();
+    const text = CODE.split('\n'); text.splice(2, 0, '');          // a blank line inserted above line 3
+    edit(text.join('\n'), [{ range: new vscode.Range(2, 0, 2, 0), text: '\n' }]);
+    assert.deepStrictEqual(lines(), [['gate-after-measure', 6], ['unused-qubit', 2]]);
+    edit(text.join('\n'), [{ range: new vscode.Range(5, 4, 5, 4), text: ' ' }]);   // typing on the flagged line (now 6)
+    assert.deepStrictEqual(lines(), [['unused-qubit', 2]]);
+    edit(text.join('\n') + '\nqc.h(', [{ range: new vscode.Range(6, 0, 6, 0), text: 'qc.h(' }]);   // a half-typed line elsewhere
+    assert.deepStrictEqual(lines(), [['unused-qubit', 2]]);
+    edit('x', [{ range: new vscode.Range(1, 0, 2, 0), text: '' }]);   // the flagged line is deleted outright
+    assert.deepStrictEqual(lines(), []);
+});
+
+test('stale: a syntax error keeps the old diagnostics; a current runtime error is added to them', () => {
+    const t = setup();
+    t.live.shown = { circuits: [circuit('qc', [D('depth', 'info', 'x', 2)])] };
+    t.live.settle(t.doc.uri.toString());
+    t.live.current = false;
+    t.live.failure = { version: 2, text: CODE, error: "SyntaxError: '(' was never closed (line 2)", code: 'EXECUTION_ERROR', line: undefined };
+    t.live.settle(t.doc.uri.toString());
+    assert.deepStrictEqual(t.entries().map(d => d.code), ['depth']);
+    t.live.failure = { version: 2, text: CODE, error: 'ZeroDivisionError: x (line 6)', code: 'EXECUTION_ERROR', line: 6 };
+    t.live.settle(t.doc.uri.toString());
+    assert.deepStrictEqual(t.entries().map(d => d.code).sort(), ['depth', 'runtime-error']);
+});
+
+test('shiftLine', () => {
+    const R = (a, b, c, d) => ({ start: { line: a, character: b }, end: { line: c, character: d } });
+    assert.strictEqual(shiftLine(4, [{ range: R(2, 0, 2, 0), text: '\n' }]), 5);              // blank line inserted above
+    assert.strictEqual(shiftLine(4, [{ range: R(4, 0, 4, 0), text: '\n' }]), 5);              // inserted right above it: it moves
+    assert.strictEqual(shiftLine(4, [{ range: R(4, 3, 4, 3), text: 'x' }]), null);             // typing on it
+    assert.strictEqual(shiftLine(4, [{ range: R(4, 9, 4, 9), text: '\n' }]), null);            // Enter inside or at the end of it
+    assert.strictEqual(shiftLine(4, [{ range: R(1, 0, 3, 0), text: '' }]), 2);                 // lines 1-2 deleted above it
+    assert.strictEqual(shiftLine(4, [{ range: R(3, 0, 5, 0), text: '' }]), null);              // lines 3-4 deleted: it went too
+    assert.strictEqual(shiftLine(4, [{ range: R(1, 2, 3, 1), text: 'a\nb\nc' }]), 4);          // 2 lines replaced by 2: no move
+    assert.strictEqual(shiftLine(1, [{ range: R(4, 0, 4, 0), text: '\n' }]), 1);              // above the edit: unchanged
+    assert.strictEqual(shiftLine(6, [{ range: R(0, 0, 0, 0), text: '\n' }, { range: R(3, 0, 3, 0), text: '\n' }]), 8);   // two changes, original coordinates
 });
 
 test('runtime error of the latest run: one Error on its line, code runtime-error, suffix stripped', () => {
@@ -124,17 +172,6 @@ test('runtime error named by the runner (compose-width): that id is the code and
     assert.strictEqual(t.entries().length, 1);
     vscode.__settings['quantumStudio.diagnostics.disabledRules'] = ['compose-width'];
     vscode.workspace.onDidChangeConfiguration.fire({ affectsConfiguration: () => true });
-    assert.strictEqual(t.entries().length, 0);
-});
-
-test('syntax error (no line): nothing, and older circuit diagnostics are not kept', () => {
-    const t = setup();
-    t.live.shown = { circuits: [circuit('qc', [D('depth', 'info', 'x', 2)])] };
-    t.live.settle(t.doc.uri.toString());
-    assert.strictEqual(t.entries().length, 1);
-    t.live.current = false;
-    t.live.failure = { version: 2, text: CODE, error: "SyntaxError: '(' was never closed (line 2)", code: 'EXECUTION_ERROR', line: undefined };
-    t.live.settle(t.doc.uri.toString());
     assert.strictEqual(t.entries().length, 0);
 });
 
@@ -175,6 +212,37 @@ test('closing a file clears its entries', () => {
     assert.strictEqual(t.entries().length, 1);
     vscode.workspace.onDidCloseTextDocument.fire(t.doc);
     assert.strictEqual(t.entries().length, 0);
+});
+
+test('reopening a file (no new extraction: identical text) publishes from the extraction still shown', () => {
+    const t = setup();
+    t.live.shown = { circuits: [circuit('qc', [D('depth', 'info', 'x', 2)])] };
+    t.live.settle(t.doc.uri.toString());
+    vscode.workspace.onDidCloseTextDocument.fire(t.doc);
+    assert.strictEqual(t.entries().length, 0);
+    vscode.workspace.onDidOpenTextDocument.fire(t.doc);            // reopened, nothing settles
+    assert.strictEqual(t.entries().length, 1);
+    vscode.workspace.onDidCloseTextDocument.fire(t.doc);
+    vscode.window.onDidChangeActiveTextEditor.fire({ document: t.doc });   // or just switched to
+    assert.strictEqual(t.entries().length, 1);
+    vscode.workspace.onDidCloseTextDocument.fire(t.doc);
+    vscode.window.onDidChangeVisibleTextEditors.fire([{ document: t.doc }]);
+    assert.strictEqual(t.entries().length, 1);
+    vscode.workspace.onDidCloseTextDocument.fire(t.doc);
+    t.live.current = false;                                        // reopened with different text: nothing to show
+    vscode.workspace.onDidOpenTextDocument.fire(t.doc);
+    assert.strictEqual(t.entries().length, 0);
+});
+
+test('saving keeps the diagnostics of an unchanged document, and restores them if they were cleared', () => {
+    const t = setup();
+    t.live.shown = { circuits: [circuit('qc', [D('depth', 'info', 'x', 2)])] };
+    t.live.settle(t.doc.uri.toString());
+    vscode.workspace.onDidSaveTextDocument.fire(t.doc);
+    assert.strictEqual(t.entries().length, 1);
+    t.collection.delete(t.doc.uri);
+    vscode.workspace.onDidSaveTextDocument.fire(t.doc);
+    assert.strictEqual(t.entries().length, 1);
 });
 
 test('a runner without diagnostics (older version) produces nothing', () => {
