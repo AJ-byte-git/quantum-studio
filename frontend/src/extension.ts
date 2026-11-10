@@ -8,6 +8,7 @@ import { ErrorLogger } from './services/ErrorLogger';
 import { AuthService } from './services/AuthService';
 import { ProjectService } from './services/ProjectService';
 import { PythonPathResolver } from './services/PythonPathResolver';
+import { ASK_CHAT_COMMAND, DiagnosticsCodeActionProvider, buildChatQuestion } from './services/DiagnosticsController';
 
 let statusBarItem: vscode.StatusBarItem;
 let statusBarDebounce: NodeJS.Timeout | undefined;
@@ -52,6 +53,17 @@ export async function activate(context: vscode.ExtensionContext) {
 			vscode.languages.registerHoverProvider('python', hoverProvider)
 		);
 	}
+
+	// Quick fix on Quantum Studio diagnostics (V2-F3): opens Chat with a pre-filled
+	// question. Nothing is sent until the user presses Send.
+	context.subscriptions.push(
+		vscode.languages.registerCodeActionsProvider('python', new DiagnosticsCodeActionProvider(), DiagnosticsCodeActionProvider.metadata),
+		vscode.commands.registerCommand(ASK_CHAT_COMMAND, (uri: vscode.Uri, line0: number, rule: string, message: string) => {
+			const doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === String(uri));
+			if (!doc) { return; }
+			provider.prefillChat(buildChatQuestion(doc, line0, rule, message));
+		})
+	);
 
 	// ── Status Bar ────────────────────────────────────────────────────────────
 	statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);

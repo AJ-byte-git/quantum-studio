@@ -11,7 +11,7 @@ const DEBOUNCE_MS = 300;
 export type ExtractMessage =
     | { type: 'extractStart'; requestId: number; uri: string; version: number }
     | { type: 'extractResult'; requestId: number; uri: string; version: number; circuits: unknown[]; elapsedMs: number }
-    | { type: 'extractError'; requestId: number; uri: string; error: string; code?: string }
+    | { type: 'extractError'; requestId: number; uri: string; error: string; code?: string; line?: number; rule?: string }
     | { type: 'extractCancelled'; requestId: number; uri: string };
 
 /** The extraction Canvas shows for a file: its last successful one. */
@@ -21,6 +21,18 @@ export interface ShownExtraction {
     version: number;
     text: string;
     circuits: CircuitMetadata[];
+}
+
+/** The latest run's failure for a file, with the document it was made from. */
+export interface ExtractionFailure {
+    version: number;
+    text: string;
+    error: string;
+    code?: string;
+    /** Runtime error line (V2-F3); undefined for syntax errors and everything else. */
+    line?: number;
+    /** Diagnostics rule id of the runtime error (e.g. `compose-width`), if the runner named one. */
+    rule?: string;
 }
 
 interface InFlight {
@@ -46,6 +58,8 @@ export class LiveCircuitController implements vscode.Disposable {
     private readonly lastRequested = new Map<string, string>();
     /** Last successful extraction per document URI (what Canvas shows). */
     private readonly shown = new Map<string, ShownExtraction>();
+    /** Latest failure per document URI; cleared by the next success (V2-F3 runtime-error squiggle). */
+    private readonly failures = new Map<string, ExtractionFailure>();
     private readonly settledEmitter = new vscode.EventEmitter<string>();
     /** Fires with the URI whenever a request for that file starts or ends (any outcome). */
     readonly onDidSettle = this.settledEmitter.event;
@@ -104,14 +118,18 @@ export class LiveCircuitController implements vscode.Disposable {
 
             if (result.success) {
                 this.shown.set(uri, { requestId, version, text, circuits: result.circuits });
+                this.failures.delete(uri);
                 this.post({ type: 'extractResult', requestId, uri, version, circuits: result.circuits, elapsedMs: Date.now() - startedAt });
             } else {
-                this.post({ type: 'extractError', requestId, uri, error: result.error || 'Circuit extraction failed.', code: result.code });
+                const error = result.error || 'Circuit extraction failed.';
+                this.failures.set(uri, { version, text, error, code: result.code, line: result.line, rule: result.rule });
+                this.post({ type: 'extractError', requestId, uri, error, code: result.code, line: result.line, rule: result.rule });
             }
             this.settledEmitter.fire(uri);
         }, err => {
             if (this.inFlight?.requestId !== requestId) return;
             this.inFlight = undefined;
+            this.failures.delete(uri);
             this.post({ type: 'extractError', requestId, uri, error: String(err?.message || err), code: undefined });
             this.settledEmitter.fire(uri);
         });
@@ -130,6 +148,17 @@ export class LiveCircuitController implements vscode.Disposable {
     /** The extraction Canvas shows for `uri` (its last successful one), if any. */
     getShown(uri: string): ShownExtraction | undefined {
         return this.shown.get(uri);
+    }
+
+    /**
+     * The latest run's failure for `doc`, but only while the document is still
+     * exactly what that run was made from (same version, or same text after an
+     * undo); undefined otherwise or after a later success.
+     */
+    getCurrentFailure(doc: vscode.TextDocument): ExtractionFailure | undefined {
+        const failure = this.failures.get(doc.uri.toString());
+        if (!failure) return undefined;
+        return failure.version === doc.version || failure.text === doc.getText() ? failure : undefined;
     }
 
     /**
@@ -152,6 +181,7 @@ export class LiveCircuitController implements vscode.Disposable {
         this.inFlight?.controller.abort();
         this.inFlight = undefined;
         this.lastRequested.clear();
+        this.failures.clear();
         const uris = [...this.shown.keys()];
         this.shown.clear();
         uris.forEach(uri => this.settledEmitter.fire(uri));

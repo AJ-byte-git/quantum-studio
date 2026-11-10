@@ -68,6 +68,17 @@
           "type": "boolean",
           "default": true,
           "description": "Mark the lines that produced the gates of the circuit selected in Canvas with a thin bar at the start of the line."
+        },
+        "quantumStudio.diagnostics.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Underline quantum-specific mistakes in the editor and list them in the Problems panel and the Monitor tab (for example a gate used after its qubit was measured)."
+        },
+        "quantumStudio.diagnostics.disabledRules": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Rule ids to mute in the editor, the Problems panel and the Monitor tab. Known ids: gate-after-measure, clbit-overwritten, measure-untouched, unused-qubit, depth, double-measure, measure-all-extra-register, condition-without-measure, compose-width, runtime-error."
         }
       }
     },
@@ -123,6 +134,7 @@
     "watch": "node node_modules/typescript/bin/tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint frontend/src",
+    "test:unit": "node node_modules/typescript/bin/tsc -p ./ && node frontend/test/run.js",
     "test": "vscode-test"
   },
   "devDependencies": {

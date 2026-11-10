@@ -18,7 +18,13 @@
    nodes plus <span>s taken from the circuit's `drawingMap`. The extension
    posts `cursorLine` (Canvas highlights the instructions from that line);
    a click on a mapped gate posts `revealLine`; selection changes post
-   `circuitSelected` (the extension draws the gutter hints for it).
+   `circuitSelected` (the extension draws the gutter hints for it). A cursor
+   on a line inside a control-flow block (`bodyLines`) highlights the block.
+
+   Diagnostics (V2 spec §6, "F3"): the Monitor card lists the selected
+   circuit's `diagnostics` from the runner; the extension posts
+   `diagnosticsConfig` ({ enabled, disabledRules }) from the settings, and a
+   click on an entry with a line posts `revealLine`.
 
    Security: circuit names, error messages and textDraw are user-derived and
    are only ever inserted with textContent / text nodes.
@@ -30,7 +36,6 @@
     const vscode = window.vscode;
     const SLOW_AFTER_MS = 2000;   // spec §4 step 4
     const COPIED_MS = 1500;       // spec §4 "Copy"
-    const DEPTH_WARNING = 50;     // spec §3 diagnostics
     const RUNNER_HINT = 'docker compose --profile qiskit up -d qiskit-runner';
 
     // ── Store ──────────────────────────────────────────────────────────────
@@ -41,6 +46,8 @@
         selected: {},
         /** Cursor line (1-based) per file URI, or null: what Canvas highlights (V2 F2). */
         cursor: {},
+        /** Settings mirrored from the extension (`diagnosticsConfig`). */
+        diagnostics: { enabled: true, disabledRules: [] },
     };
     /** `${uri}\n${name}` of large circuits the user chose to draw anyway. */
     const revealed = new Set();
@@ -142,8 +149,17 @@
                 e.status = 'cancelled';
             }); break;
             case 'cursorLine': onCursorLine(msg); break;
+            case 'diagnosticsConfig': onDiagnosticsConfig(msg); break;
         }
     });
+
+    function onDiagnosticsConfig(msg) {
+        state.diagnostics = {
+            enabled: msg.enabled !== false,
+            disabledRules: Array.isArray(msg.disabledRules) ? msg.disabledRules.filter(r => typeof r === 'string') : [],
+        };
+        render();
+    }
 
     /** The extension sends null whenever the shown extraction no longer matches the document. */
     function onCursorLine(msg) {
@@ -323,23 +339,37 @@
         $('m-twoq').textContent = String(c.twoQubitGates ?? '—');
         $('monitor-count').textContent = String(e.circuits.length);
 
-        // Diagnostics card (hidden when empty)
-        const list = $('monitor-diagnostics-list');
-        list.replaceChildren();
-        const unused = Array.isArray(c.unusedQubits) ? c.unusedQubits : [];
-        if (unused.length) {
-            list.appendChild(diagnostic(unused.length === 1
-                ? 'Qubit ' + unused[0] + ' unused'
-                : 'Qubits ' + unused.join(', ') + ' unused'));
-        }
-        if (typeof c.depth === 'number' && c.depth > DEPTH_WARNING) {
-            list.appendChild(diagnostic('Depth ' + c.depth + ' — may be slow to simulate'));
-        }
-        show($('monitor-diagnostics'), list.childElementCount > 0);
+        renderDiagnostics(uri, c);
     }
 
-    function diagnostic(text) {
-        return el('li', { className: 'diagnostic' }, [icon('warning'), el('span', { text })]);
+    /** The runner's diagnostics for the selected circuit (V2 spec §6). Hidden when empty or switched off. */
+    function renderDiagnostics(uri, c) {
+        const list = $('monitor-diagnostics-list');
+        list.replaceChildren();
+        const muted = state.diagnostics.disabledRules;
+        const items = state.diagnostics.enabled && Array.isArray(c.diagnostics)
+            ? c.diagnostics.filter(d => d && typeof d.message === 'string' && !muted.includes(d.rule))
+            : [];
+        items.forEach(d => list.appendChild(diagnosticItem(uri, d)));
+        show($('monitor-diagnostics'), items.length > 0);
+    }
+
+    const SEVERITY_ICON = { error: 'error', warning: 'warning', info: 'info' };
+
+    /** One entry: severity icon + message; with a line it is a button that reveals the line. */
+    function diagnosticItem(uri, d) {
+        const severity = SEVERITY_ICON[d.severity] ? d.severity : 'info';
+        const li = el('li', { className: 'diagnostic is-' + severity });
+        const body = [icon(SEVERITY_ICON[severity]), el('span', { className: 'diagnostic-text', text: d.message })];
+        if (Number.isInteger(d.line) && d.line > 0) {
+            body.push(el('span', { className: 'diagnostic-line', text: 'Line ' + d.line }));
+            const button = el('button', { className: 'diagnostic-link', title: 'Go to line ' + d.line, attrs: { type: 'button' } }, body);
+            button.addEventListener('click', () => vscode.postMessage({ type: 'revealLine', uri, line: d.line }));
+            li.appendChild(button);
+        } else {
+            body.forEach(node => li.appendChild(node));
+        }
+        return li;
     }
 
     /**
@@ -554,7 +584,20 @@
         return (span.dataset.gates || '').split(' ').filter(Boolean).map(Number);
     }
 
-    /** Highlights every instruction whose line, or any line of its call chain, is the cursor line. */
+    /**
+     * Every line an instruction is attributed to: its call chain and, for a
+     * control-flow block, the lines of its body (recursively), so a cursor on
+     * a line inside the block highlights the block.
+     */
+    function originHasLine(origin, line) {
+        if (!origin) return false;
+        if (origin.line === line) return true;
+        if (Array.isArray(origin.callLines) && origin.callLines.includes(line)) return true;
+        return Array.isArray(origin.bodyLines)
+            && origin.bodyLines.some(block => Array.isArray(block) && block.some(inner => originHasLine(inner, line)));
+    }
+
+    /** Highlights every instruction whose line, a line of its call chain, or a line inside its body, is the cursor line. */
     function applyHighlight() {
         if (!drawn) return;
         drawn.lit.forEach(span => span.classList.remove('is-hl'));
@@ -566,9 +609,7 @@
             || e.status === 'stale' || e.status === 'cancelled' || e.status === 'error') return;
         const lines = Array.isArray(drawn.circuit.lines) ? drawn.circuit.lines : [];
         lines.forEach((origin, i) => {
-            if (!origin) return;
-            const chain = Array.isArray(origin.callLines) ? origin.callLines : [origin.line];
-            if (origin.line !== line && !chain.includes(line)) return;
+            if (!originHasLine(origin, line)) return;
             (drawn.spans.get(i) || []).forEach(span => {
                 span.classList.add('is-hl');
                 drawn.lit.push(span);

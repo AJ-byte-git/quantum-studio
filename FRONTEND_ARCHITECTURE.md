@@ -13,8 +13,8 @@ This document describes the architecture of the QUANTUM STUDIO VS Code extension
 
 The behaviour of each tab is specified in the maintainers' UI design spec (`docs/planning/UI_DESIGN_SPEC.md`, the "spec"; the `docs/` folder is not part of this repository). This guide describes how it is built. For setup and prerequisites, see [README.md](README.md): the extension needs the Quantum Studio backend running locally (Docker with Compose v2, Node.js 20+), and it currently talks to `http://localhost:3000` (hardcoded).
 
-**Document Version**: 2.2 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab; V2: RUNNER_BUSY, gate ↔ line mapping)
-**Last Updated**: 2026-11-08
+**Document Version**: 2.3 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab; V2: RUNNER_BUSY, gate ↔ line mapping, quantum diagnostics)
+**Last Updated**: 2026-11-09
 
 ---
 
@@ -28,6 +28,7 @@ The behaviour of each tab is specified in the maintainers' UI design spec (`docs
 │  └── QuantumSidebarProvider (WebviewViewProvider)                │
 │      ├── LiveCircuitController  (Monitor + Canvas pipeline)      │
 │      ├── LineMappingController  (gate ↔ line, line hints)        │
+│      ├── DiagnosticsController  (squiggles, Problems, quick fix) │
 │      ├── CircuitExtractorService (fetch → /api/circuit/*)        │
 │      ├── AuthService, AIService, ProgressService, …              │
 │      └── Webview (one HTML document)                             │
@@ -64,7 +65,7 @@ There is **no local circuit parsing**. The old regex parser (`QiskitInterpreter`
 - Auth changes → `provider.refreshAuthStatus()` + `provider.onAuthChanged(signedIn)`
 - Commands: `quantum-studio.openSettings` → `provider.showSettings()` (title-bar gear and Command Palette "Quantum Studio: Open Settings"), plus `login`, `logout`, `toggleDomain`, `resetProgress`, `showDocumentation`, `healthCheck`
 
-`package.json` contributes the `openSettings` command with `$(settings-gear)` in the view's `view/title` menu, and declares `quantumStudio.circuitViewer.maxQubits` (default 25), `quantumStudio.circuitViewer.maxGates` (default 100) and `quantumStudio.canvas.lineHints` (default `true`, see LineMappingController).
+`package.json` contributes the `openSettings` command with `$(settings-gear)` in the view's `view/title` menu, and declares `quantumStudio.circuitViewer.maxQubits` (default 25), `quantumStudio.circuitViewer.maxGates` (default 100) `quantumStudio.canvas.lineHints` (default `true`, see LineMappingController), `quantumStudio.diagnostics.enabled` (default `true`) and `quantumStudio.diagnostics.disabledRules` (default `[]`, see DiagnosticsController). It also registers the `CodeActionProvider` and the `quantum-studio.askChat` command of the diagnostics quick fix.
 
 ---
 
@@ -153,7 +154,8 @@ Cursor moves in the active Qiskit file (onDidChangeTextEditorSelection)
     ↓  100 ms debounce
 LineMappingController → post cursorLine { uri, line }   line = cursor line (1-based),
     ↓                                                    or null if the shown extraction is stale
-circuit-views.js: highlight every instruction whose lines[i].line or lines[i].callLines contains it
+circuit-views.js: highlight every instruction whose lines[i].line, lines[i].callLines or (recursively)
+                  lines[i].bodyLines contains it, so a cursor inside an if/for/while block lights the block
 
 Click on a mapped gate in Canvas
     ↓
@@ -201,12 +203,14 @@ Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`) adds its own 
 | `activeFile` | `{ uri, fileName, isQuantum, framework, config: { maxQubits, maxGates } }` |
 | `extractStart` | `{ requestId, uri, version }` |
 | `extractResult` | `{ requestId, uri, version, circuits: CircuitMetadata[], elapsedMs }` |
-| `extractError` | `{ requestId, uri, error, code }` |
+| `extractError` | `{ requestId, uri, error, code, line?, rule? }`: `line` (V2 F3) is the 1-based line of a runtime error in the user's code; absent for syntax errors and everything else. `rule` is the runner's diagnostics id for that error (`compose-width`), when it has one |
 | `extractCancelled` | `{ requestId, uri }` |
 | `cursorLine` | `{ uri, line }`: the cursor line (1-based) of the active editor, or `null` when Canvas must highlight nothing (V2 F2) |
 | `analyzeResult` | `{ requestId, op, ok: true, result, meta }` or `{ requestId, op, ok: false, error, code }` |
 | `analyzeCancelled` | `{ requestId, op }` |
 | `showSettings` | `{}` |
+| `diagnosticsConfig` | `{ enabled, disabledRules }`: the diagnostics settings, posted on `ready` and whenever they change; the Monitor card hides itself when `enabled` is false and filters muted rules (V2 F3) |
+| `chatPrefill` | `{ text }`: show the Chat tab and type `text` into the input. Nothing is sent (V2 F3 quick fix) |
 
 #### Webview → Extension (circuit pipeline)
 
@@ -261,6 +265,7 @@ class LiveCircuitController {
   runNow(doc, opts?: { force?: boolean })  // editor switch, visibility, sign-in, ready, Refresh
   cancel(requestId: number)                // user Cancel → extractCancelled
   getShown(uri)                            // the file's last successful extraction { requestId, version, text, circuits }
+  getCurrentFailure(doc)                   // the latest failed run { error, code, line? } while doc is still its text (V2 F3)
   isCurrent(doc)                           // that extraction matches doc (same version, or same text)
   onDidSettle                              // event(uri): a request started or ended (any outcome)
   reset()                                  // sign-out: abort and forget
@@ -283,6 +288,23 @@ class LiveCircuitController {
 - It subscribes to these editor events itself (`extension.ts` is unchanged) and disposes them with the provider.
 
 ---
+
+### 2c. **DiagnosticsController** (V2 spec §6)
+
+**File**: `frontend/src/services/DiagnosticsController.ts`, owned by the provider.
+
+```
+LiveCircuitController (shown extraction, latest failure) ──onDidSettle──▶ DiagnosticsController
+    one DiagnosticCollection 'quantumStudio' ── squiggles + Problems (source "Quantum Studio", code = rule id)
+    diagnosticsConfig { enabled, disabledRules } ──▶ webview (Monitor card)
+```
+
+- **Source**: each circuit's `diagnostics` from the runner, for **every circuit** of the file. With more than one circuit the message is prefixed with the circuit name (`bell: q0 is used after measurement`). Severity map: `error` → Error, `warning` → Warning, `info` → Information. The range is the whole trimmed line (the runner has no columns). A diagnostic whose `line` is `null` has no squiggle and appears in the Monitor card only.
+- **Runtime errors**: when the latest run failed with an exception in the user's code (`line` set), the file shows that one Error on the line, message without the `(line N)` suffix, code = the runner's `rule` for the error (`compose-width` for a compose/append width mistake) or `runtime-error` for any other exception. Syntax errors (no `line`) add nothing: Pylance already underlines them.
+- **Staleness** (differs from line mapping on purpose): whenever `LiveCircuitController.isCurrent(doc)` holds, the runner's fresh diagnostics *replace* what the file shows. While it does not (edited and not yet re-extracted, syntax error, cancelled, runner busy or down) the **last ones are kept** instead of cleared, so a half-typed line does not wipe every other warning. Kept entries follow the edits (`shiftLine`, from each `contentChanges` event, whose ranges refer to the text before the edit): a diagnostic moves with its line when lines are inserted or deleted above it, and is dropped when its own line is changed or deleted, so none ever sits on a line the runner did not mean. Closing a file or signing out forgets them. A runtime error of the latest run (`getCurrentFailure(doc)`: kept with the document version and text it was made from, ends at the next success) is shown in addition while the document is still that text. The file also publishes on open, save, active/visible editor change: reopening a file whose text matches the last extraction starts no request, so nothing else would.
+- **Settings**: `quantumStudio.diagnostics.enabled` (default `true`; `false` clears every squiggle and hides the Monitor card) and `quantumStudio.diagnostics.disabledRules` (string array of rule ids, default `[]`; muted in the editor, Problems and the Monitor card; `runtime-error` and `compose-width` can be muted too). Changes apply at once, without a reload.
+- **Monitor card** (`circuit-views.js`): lists the *selected* circuit's `diagnostics` (the old client-side "unused qubit" / "depth" computation is gone: those are now the runner rules `unused-qubit` and `depth`). One Codicon per severity (`error`, `warning`, `info`, coloured with `--error` / `--warning` / `--info`); an entry with a line is a button that posts `revealLine`; hidden when empty. Text goes in through `textContent` only.
+- **Quick fix** (`DiagnosticsCodeActionProvider`, registered for Python in `extension.ts`): on any diagnostic whose `source` is "Quantum Studio" it offers **Ask Quantum Studio Chat about this**, which runs `quantum-studio.askChat`. That opens the sidebar on the Chat tab (`QuantumSidebarProvider.prefillChat`; if the view is not loaded yet the text waits for `ready`) and posts `chatPrefill { text }`, where `text` is the diagnostic, its rule id and the line's code plus "What does this mean, and how should I fix it?". The webview sets the textarea's `value` and focuses it. **It never sends anything**: the user reviews the text and presses Send, and only then is a key used.
 
 ### 3. **AuthService**
 
@@ -435,7 +457,8 @@ state = {
   activeFile: { uri, fileName, isQuantum, framework, config },
   files: { [uri]: { circuits, lastValidAt, elapsedMs, status, error, code, requestId, startedAt } },
   selected: { [uri]: circuitName },         // shared selection across Monitor, Canvas, Analyze
-  cursor: { [uri]: line | null }            // from cursorLine (V2 F2)
+  cursor: { [uri]: line | null },           // from cursorLine (V2 F2)
+  diagnostics: { enabled, disabledRules }   // from diagnosticsConfig (V2 F3)
 }
 // status ∈ 'idle' | 'loading' | 'slow' | 'live' | 'stale' | 'cancelled' | 'error'
 ```
@@ -538,8 +561,9 @@ state = {
 
 ## 🧪 Testing
 
+- Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks.
 - Compile: `npm run compile` (runs `node node_modules/typescript/bin/tsc -p ./`, which also works where `node_modules/.bin` files are not executable).
-- Lint is not configured yet: ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` fails. `npm run test` also fails because its `pretest` step runs lint. There are no automated tests yet.
+- Lint is not configured yet: ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` fails. `npm run test` also fails because its `pretest` step runs lint. There are no VS Code integration tests yet (the stubbed unit tests above are all there is).
 - Manual verification: run the backend (backend README), press `F5`, and walk through the five tabs. The maintainers' checklist lives in `docs/handoff/UI_REBUILD.md` §10.3–§10.4 (not in this repository).
 
 ---
