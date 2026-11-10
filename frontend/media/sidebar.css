@@ -264,7 +264,8 @@ button { font-family: inherit; }
     overflow: hidden;
     background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
-.bar-fill { height: 100%; background: var(--chart-primary); }
+/* A <span>: block, or its width (the probability) and height are ignored. */
+.bar-fill { display: block; height: 100%; background: var(--chart-primary); }
 .bar-fill.muted { background: var(--chart-muted); }
 
 .badge {
