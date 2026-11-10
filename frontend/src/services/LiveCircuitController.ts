@@ -150,6 +150,11 @@ export class LiveCircuitController implements vscode.Disposable {
         return this.shown.get(uri);
     }
 
+    /** True while a request for `uri` is in flight (V2-F1: Step-mode Refresh waits for it). */
+    isInFlight(uri: string): boolean {
+        return this.inFlight?.uri === uri;
+    }
+
     /**
      * The latest run's failure for `doc`, but only while the document is still
      * exactly what that run was made from (same version, or same text after an
