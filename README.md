@@ -56,6 +56,7 @@ The sidebar has five tabs: **Monitor**, **Canvas**, **Analyze**, **Chat** and **
 - **Live circuit diagram**: Qiskit's own text drawing, refreshed automatically a moment after you stop typing
 - **Never blank**: keeps showing the last valid circuit while you are mid-edit
 - **Gate ↔ line linking**: put the cursor on a line and its gates light up in the drawing (also for lines inside `if`/`for`/`while` blocks); click a gate to jump to the line that made it. A thin bar marks the lines that produce gates (setting `quantumStudio.canvas.lineHints`)
+- **Step mode (State Inspector)**: switch Canvas from `Live` to `Step` and play the circuit one instruction at a time: the current gate is marked in the drawing and its line in the editor, with the top amplitudes and a 3D Bloch sphere per qubit (drag to rotate, up to 8 at a time; circuits up to 12 qubits, stopping before the first measurement, reset or classical control). The spheres use [Three.js](https://threejs.org) (MIT), pinned in `package.json` and bundled with the extension, with no network access
 
 ### Analyze
 Four cards that run on the selected circuit:
@@ -95,6 +96,8 @@ Docker container. Circuit simulation is not sent to a quantum computer or a clou
   20 qubits, Statevector close to 16 qubits, Optimize at level 3 on large circuits.
 - While you type, the Canvas and Monitor tabs re-run your circuit after each pause,
   which adds a light but continuous load.
+- Canvas **Step mode** runs one analysis when you enter it or press Refresh (well under a
+  second, even at its 12-qubit cap); scrubbing through the steps runs nothing.
 - On laptops, expect fan noise and faster battery drain during heavy runs.
 
 **Monitor it:** `docker stats qiskit-runner`, or your system monitor.
@@ -146,6 +149,8 @@ quantum-studio/ (VS Code Extension - TypeScript)
 │   │   ├── tabs.js                     # Tab bar, Settings panel
 │   │   ├── circuit-views.js            # Circuit store, Monitor, Canvas
 │   │   ├── analyze.js                  # Analyze tab (4 cards)
+│   │   ├── inspector.js                # Canvas Step mode (+ inspector-model.js)
+│   │   ├── bloch-view.js               # 3D Bloch spheres (Three.js)
 │   │   └── ...other assets
 │   └── data/
 │       └── domains/quantum/            # Curriculum data
@@ -313,7 +318,10 @@ quantum-studio/
 │       ├── sidebar.css
 │       ├── tabs.js
 │       ├── circuit-views.js
-│       └── analyze.js
+│       ├── analyze.js
+│       ├── inspector-model.js
+│       ├── inspector.js
+│       └── bloch-view.js
 ├── package.json
 ├── tsconfig.json
 ├── CONTRIBUTING.md

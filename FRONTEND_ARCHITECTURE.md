@@ -168,6 +168,44 @@ post circuitSelected { uri, name } → line hints for that circuit
 
 **Staleness**: `LiveCircuitController.isCurrent(doc)` is true only while the extraction Canvas shows was made from the document's current content (same `version`, or the same text after an undo, which skip-identical does not re-request). While it is false (edited and not yet re-extracted, syntax error, cancelled, runner busy) the line hints are cleared, `cursorLine` is `null` and `revealLine` is ignored, so nothing points at a line that has moved. An edit clears them immediately, without the debounce.
 
+### Canvas Step Mode: the State Inspector (V2 spec §4, "F1")
+
+Canvas has a `Live | Step` toggle (`#canvas-mode`, a radiogroup: click, or ←/→ on the focused button). In Step mode the user plays the selected circuit one instruction at a time.
+
+```
+Step (inspector.js; first time: import() Three.js + bloch-view.js)
+    ↓
+post inspectRun { requestId: "inspect-<n>", uri, circuit, refresh: false }
+    ↓
+InspectorController.run
+    ├─ not the active file                         → inspectResult { ok: false, code: FILE_CHANGED }
+    ├─ refresh: LiveCircuitController.runNow(doc, { force: true }), then wait until no extraction is in flight
+    ├─ document ≠ the extraction Canvas shows       → inspectResult { ok: false, code: STALE }   (no request)
+    ├─ circuit not in that extraction               → inspectResult { ok: false, code: CIRCUIT_NOT_FOUND }
+    ├─ same circuit + extraction as the last result → the cached result (no request; refresh never uses it)
+    └─ CircuitExtractorService.analyze('inspect', { code: <the shown extraction's text>, circuit })   30 s client timeout
+         ↓  POST /api/circuit/inspect
+    post inspectResult { requestId, uri, circuit, ok: true, version, snapshot, result, elapsedMs, cached }
+      or inspectResult { …, ok: false, error, code, parameters? }   or inspectCancelled { requestId, uri }
+    ↓
+inspector.js: scrubber + state panel; Canvas draws `snapshot` (the inspected circuit) and marks the step
+
+Scrubbing (slider, ◀ ▶, ←/→ Home/End, a click on a gate in the drawing) is local: no request
+    ↓
+post inspectStep { uri, line | null } → InspectorController: whole-line editor decoration (no cursor move)
+
+Document edited → InspectorController → inspectStale { uri, stale: true } → banner "Paused, code changed. Refresh to re-run"
+```
+
+- **One request, all steps.** The runner returns every step at once (`/inspect`, see the backend's architecture guide), so scrubbing never waits on the network. Step 0 is |0…0⟩; step *k* is the state after instruction *k−1*; the label reads `step k / N`, where N is the last step computed (steps past a stop point are not reachable).
+- **What is inspected.** The text of the extraction Canvas shows, not the editor's current text, so the steps always match the drawing (the response carries that circuit as `snapshot`). While the document differs from it the extension answers `STALE` and the panel shows the paused banner instead of requesting (spec: "unless that file is stale"). **Refresh** (the banner's, or Canvas's Refresh button in Step mode) sends `refresh: true`: a forced extraction first, then the inspection of its text; if that extraction fails, the old steps stay with the paused banner and the error underneath.
+- **Live updates pause.** In Step mode Canvas keeps drawing the snapshot (extraction continues for Monitor and diagnostics); nothing is re-inspected automatically. Leaving Step mode cancels a request in flight, clears the mark and shows the latest Live state.
+- **Switching** circuit (selector, or a re-extraction that changes it) or file while that file is in Step mode clears the panel and asks again (the extension's cache answers at once when nothing changed); a stale file shows the paused banner. The mode is remembered per file for the session (webview state `inspectorModes`, so it survives the sidebar being hidden).
+- **Drawing.** The current step's spans get `.is-step` (`--step-highlight`); the F2 cursor highlight is off in Step mode. A click on a gate span jumps to that instruction's step (decision D1); in Live mode the F2 click → `revealLine` stays. Wide circuits scroll the drawing horizontally to keep the current gate in view. If the request failed (or there is no result) Canvas shows the Live drawing with its Live behaviour.
+- **Status**: `Inspecting…`, after 2 s `Still running… Ns [Cancel]` (`inspectCancel`), `Cancelled. Press Refresh to try again.`, `Step mode · computed in 0.1s`. Errors appear in the panel: `RUNNER_BUSY` → "Runner busy, try again."; `RUNNER_UNAVAILABLE` adds the `docker compose` hint; `UNBOUND_PARAMETERS` → "This circuit has unbound parameters: θ. Parameter controls arrive with F4" (decision D2); a circuit wider than 12 qubits fails without a request (`LIMIT_EXCEEDED`).
+- **State panel** (`#inspector-panel`): the step's caption (`After cx on q_0, q_1 · line 4`), the notices ("Inspector supports unitary prefixes only. Stopped at line N (measure).", "Truncated: showing the first 200 of N instructions."), the amplitudes (basis `|01⟩`, a probability bar, `re+im·i` to 3 decimals, the percentage; `+N more basis states`; below 260 px the value moves under its bar) and the Bloch section. Everything goes in through `textContent`.
+- **Bloch spheres** (`bloch-view.js`, research §3.2 scope): one sphere per qubit, at most 8; with more qubits a picker `Show qubits 0–7 ▾` chooses a window of 8 (the amplitude list always covers the whole state). Each cell has the 3D sphere (wireframe, axes, `|0⟩ |1⟩ |+⟩ |−⟩ |+i⟩ |−i⟩`, an arrow as long as the Bloch vector), the qubit name, the readout x, y, z, θ, φ (also the cell's `aria-label`, the text alternative) and `purity 0.50` when the qubit is mixed. Without WebGL only the readouts show, with a notice.
+
 ### Analyze Flow (spec §5)
 
 ```
@@ -194,7 +232,7 @@ analyze.js renders the card (ignores results whose requestId is no longer curren
 
 ### Message Protocol: Extension ↔ Webview
 
-Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`) adds its own `message` listener and handles only its own message types.
+Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`, `inspector.js`) adds its own `message` listener and handles only its own message types.
 
 #### Extension → Webview (circuit pipeline)
 
@@ -210,6 +248,9 @@ Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`) adds its own 
 | `analyzeCancelled` | `{ requestId, op }` |
 | `showSettings` | `{}` |
 | `diagnosticsConfig` | `{ enabled, disabledRules }`: the diagnostics settings, posted on `ready` and whenever they change; the Monitor card hides itself when `enabled` is false and filters muted rules (V2 F3) |
+| `inspectResult` | `{ requestId, uri, circuit, ok: true, version, snapshot: CircuitMetadata, result: InspectResult, elapsedMs, cached }` or `{ requestId, uri, circuit, ok: false, error, code, parameters? }`; client codes `STALE`, `FILE_CHANGED`, `CIRCUIT_NOT_FOUND` besides the backend's (V2 F1) |
+| `inspectCancelled` | `{ requestId, uri }` (V2 F1) |
+| `inspectStale` | `{ uri, stale }`: the document stopped (or, after an undo, started again) matching the inspected text (V2 F1) |
 | `chatPrefill` | `{ text }`: show the Chat tab and type `text` into the input. Nothing is sent (V2 F3 quick fix) |
 
 #### Webview → Extension (circuit pipeline)
@@ -223,6 +264,9 @@ Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`) adds its own 
 | `revealLine` | `{ uri, line }`: a mapped gate was clicked; select and reveal that line (V2 F2) |
 | `analyzeRun` | `{ requestId, op, uri, circuit, params }` (`op` ∈ `simulate`, `statevector`, `noise`, `optimize`) |
 | `analyzeCancel` | `{ requestId }` |
+| `inspectRun` | `{ requestId, uri, circuit, refresh }`: Step mode wants the steps of `circuit`; `refresh` re-extracts first and bypasses the cache (V2 F1) |
+| `inspectCancel` | `{ requestId }` (V2 F1) |
+| `inspectStep` | `{ uri, line }`: the current step's source line (1-based) to mark in the editor, or `null` to clear the mark (V2 F1) |
 
 The pre-existing messages (`update`, `detail`, `authStatus`, `authChecking`, `chatMessage`, `aiResponse`, login/logout, API keys, Learn and practice messages) are unchanged, except that `update` no longer carries `metrics`, `warnings` or `gateOperations`.
 
@@ -305,6 +349,15 @@ LiveCircuitController (shown extraction, latest failure) ──onDidSettle──
 - **Settings**: `quantumStudio.diagnostics.enabled` (default `true`; `false` clears every squiggle and hides the Monitor card) and `quantumStudio.diagnostics.disabledRules` (string array of rule ids, default `[]`; muted in the editor, Problems and the Monitor card; `runtime-error` and `compose-width` can be muted too). Changes apply at once, without a reload.
 - **Monitor card** (`circuit-views.js`): lists the *selected* circuit's `diagnostics` (the old client-side "unused qubit" / "depth" computation is gone: those are now the runner rules `unused-qubit` and `depth`). One Codicon per severity (`error`, `warning`, `info`, coloured with `--error` / `--warning` / `--info`); an entry with a line is a button that posts `revealLine`; hidden when empty. Text goes in through `textContent` only.
 - **Quick fix** (`DiagnosticsCodeActionProvider`, registered for Python in `extension.ts`): on any diagnostic whose `source` is "Quantum Studio" it offers **Ask Quantum Studio Chat about this**, which runs `quantum-studio.askChat`. That opens the sidebar on the Chat tab (`QuantumSidebarProvider.prefillChat`; if the view is not loaded yet the text waits for `ready`) and posts `chatPrefill { text }`, where `text` is the diagnostic, its rule id and the line's code plus "What does this mean, and how should I fix it?". The webview sets the textarea's `value` and focuses it. **It never sends anything**: the user reviews the text and presses Send, and only then is a key used.
+
+### 2d. **InspectorController** (V2 spec §4)
+
+**File**: `frontend/src/services/InspectorController.ts`, owned by the provider (messages `inspectRun`, `inspectCancel`, `inspectStep`).
+
+- **Requests**: `run()` as in the Data Flow above. It inspects the text of `LiveCircuitController.getShown(uri)` and answers `STALE` without a request while `isCurrent(doc)` is false. With `refresh` it calls `runNow(doc, { force: true })` and waits (`isInFlight` + `onDidSettle`) for the extraction to finish. The last result per file is cached (4 files) and reused while the circuit, the extraction version and its text are unchanged. `cancel()` aborts the fetch; the pending `run()` posts `inspectCancelled`. The result is shape-checked (`isInspectResult`) before it is posted.
+- **Staleness**: it keeps the text of each file's last inspection and posts `inspectStale` whenever the document stops (or starts again) matching it, on every edit of that file and after each request.
+- **Current-step decoration (D1)**: one `TextEditorDecorationType`, whole line, background `editor.stackFrameHighlightBackground` (the debugger's current-statement colour), an outline in `contrastActiveBorder` (visible in High Contrast only) and an overview-ruler mark. Shown on every visible editor of the file, only while the document is exactly the inspected text. It never moves the cursor or the selection; when the line changes it calls `revealRange(…, InCenterIfOutsideViewport)`, which scrolls only if the line is out of view. Cleared on `inspectStep null` (leaving Step mode, another circuit, loading), when the active editor shows another file, when the document goes stale (back if an undo restores the text), when the webview is hidden or reloaded (`onWebviewReset`), on sign-out (`reset`) and on dispose.
+- `LiveCircuitController` gained `isInFlight(uri)`; `CircuitExtractorService.analyze()` accepts `'inspect'` (`CircuitOp`) and returns `parameters` for `UNBOUND_PARAMETERS`; `InspectStep` / `InspectResult` type the response.
 
 ### 3. **AuthService**
 
@@ -412,7 +465,11 @@ Learn progress is authoritative in the backend (`ProgressService`); the `StateMa
 | `frontend/media/tabs.js` | Tab bar, compact (icon-only) mode with overflow guard, arrow-key navigation, `activeTab` persistence, Settings panel |
 | `frontend/media/circuit-views.js` | Shared circuit store and selector; Monitor (spec §3) and Canvas (spec §4) |
 | `frontend/media/analyze.js` | The 4 Analyze cards (spec §5) |
+| `frontend/media/inspector-model.js` | Canvas Step mode state machine (V2 F1): `reduce(state, uri, action)` → `{ state, effects }`, scrubber keys, gate clicks, sphere windows. No DOM, so the unit tests run it under Node |
+| `frontend/media/inspector.js` | Canvas Step mode UI (V2 F1): toggle, scrubber, status and paused banner, state panel; messaging; lazy-loads the 3D view |
+| `frontend/media/bloch-view.js` | ES module (V2 F1): the 3D Bloch spheres on one WebGL renderer; `import()`ed on the first entry to Step mode |
 | `node_modules/@vscode/codicons/dist/codicon.css` | Tab and button icons (`@vscode/codicons` 0.0.36) |
+| `node_modules/three/build/three.module.js` (+ `three.core.js`) | Three.js **0.186.1**, pinned exactly in `dependencies`; the only Three.js files packaged (`.vscodeignore`) |
 
 The legacy `circuit-viewer.js` / `circuit-viewer.css` were deleted.
 
@@ -424,7 +481,7 @@ The legacy `circuit-viewer.js` / `circuit-viewer.css` were deleted.
   <link rel="stylesheet" href="…/codicon.css">
   <link rel="stylesheet" href="…/sidebar.css">
 </head>
-<body>
+<body data-three-uri="…/node_modules/three/build/three.module.js" data-bloch-uri="…/media/bloch-view.js">
   <div class="tabs" id="nav-tabs" role="tablist">            <!-- 5 tabs, Codicon + label -->
     monitor (dashboard) · canvas (circuit-board) · analyze (graph) · chat (comment-discussion) · learn (mortar-board)
   </div>
@@ -433,7 +490,8 @@ The legacy `circuit-viewer.js` / `circuit-viewer.css` were deleted.
   <div class="content">
     <div id="auth-lock" class="locked-overlay">…</div>       <!-- covers content only; tabs stay visible -->
     <div id="monitor-view" class="view">…</div>
-    <div id="canvas-view"  class="view">…</div>
+    <div id="canvas-view"  class="view">…</div>          <!-- #canvas-mode toggle, #inspector-scrubber, #inspector-status,
+                                                              #inspector-paused, #inspector-panel (V2 F1) -->
     <div id="analyze-view" class="view">
       <div id="analyze-empty" class="empty-state">…</div>
       <div id="analyze-content" hidden></div>                <!-- filled by analyze.js -->
@@ -445,10 +503,14 @@ The legacy `circuit-viewer.js` / `circuit-viewer.css` were deleted.
   <script src="…/tabs.js"></script>
   <script src="…/circuit-views.js"></script>
   <script src="…/analyze.js"></script>
+  <script src="…/inspector-model.js"></script>
+  <script src="…/inspector.js"></script>
 </body>
 ```
 
 The inline script runs first because `acquireVsCodeApi()` may be called only once; the modules use `window.vscode`.
+
+**Three.js loading (V2 F1)**: no CDN and no network. The provider puts the `asWebviewUri` of `node_modules/three/build/three.module.js` and of `media/bloch-view.js` on `<body>` (`localResourceRoots` is the extension folder, so both are reachable; `three.module.js` imports `./three.core.js` next to it). `inspector.js` calls `import()` on both the first time a file enters Step mode, then `createBlochView(THREE, stage)`. Nothing is loaded for users who never open Step mode.
 
 ### Shared Circuit Store (`circuit-views.js`)
 
@@ -467,6 +529,7 @@ state = {
 - Selection: keep the current name if it still exists after re-extraction, otherwise the last circuit.
 - Selector (`renderSelector`, every `[data-circuit-selector]` and `mountSelector()` slot; hidden with 0 or 1 circuit): a visible `<label for>` "Choose circuit" with a muted count "· N in this file" stacked above the `<select>` (ids `circuit-select-N`, one per slot), and the tooltip "Monitor, Canvas and Analyze show the circuit chosen here".
 - Public API used by `analyze.js`: `window.circuitStore.{getActiveFile, getEntry, getSelectedName, getSelectedCircuit, hasCircuits, select, mountSelector(el), subscribe(fn)}`.
+- Hooks for `inspector.js` (V2 F1): `registerStepMode({ stepping(uri), drawing(uri), current(uri), jump(uri, indices), refresh(uri) })`, `renderCanvas()`, `highlightStep()`. In Step mode Canvas draws `drawing(uri)` (the inspected circuit) when there is one, marks `current(uri)` with `.is-step`, sends gate clicks to `jump`, hides its Live status line, and its Refresh button calls `refresh`. Copy copies what is drawn.
 - DOM event `circuitSelectionChanged` on `document`, detail `{ uri, name, circuit, reason: 'user' | 'auto' | 'file' }`. It also fires on a file switch. Each one also posts `circuitSelected { uri, name }` to the extension.
 - **Canvas drawing (V2 F2)**: with a `drawingMap`, the `<pre>` is built from text nodes plus `<span class="gate-span">` elements, one per stretch of characters owned by the same instruction(s) (vertically adjacent gates can share a border row, so a stretch may have several owners, kept in `data-gates`). Columns are code points (`Array.from(row)`). Spans of instructions with a line get `is-linked` (pointer cursor, `title` "Line 7"), `is-hover` lights the whole gate under the pointer, and `is-hl` marks the instructions from the cursor line. The DOM is rebuilt only when the circuit changes; highlights are class toggles. Without a map (older runner, or the runner could not map the drawing) the drawing is plain text. No highlight while the entry is `stale`, `cancelled` or `error`.
 
@@ -482,7 +545,7 @@ state = {
 
 ### Theme (spec §11)
 
-`sidebar.css` defines aliases such as `--bg`, `--fg`, `--accent`, `--button-border`, `--card-bg`, `--code-bg`, `--code-fg`, `--warning`, `--chart-primary`, `--chart-muted`, `--shadow` on `:root`, each mapped to a `--vscode-*` token. Components use only these aliases; there are no `#hex`, `rgb()` or `hsl()` literals in the stylesheet, the webview scripts or the provider's inline styles. Primary buttons take their border from `--button-border` so they stay outlined in High Contrast, where `button.background` is unset. The Canvas gate highlight uses `--gate-highlight` (`editor.findMatchHighlightBackground`) plus an outline in `--gate-highlight-border` (`editor.findMatchHighlightBorder`, which High Contrast themes set instead of a background); hover uses `--hover-bg`.
+`sidebar.css` defines aliases such as `--bg`, `--fg`, `--accent`, `--button-border`, `--card-bg`, `--code-bg`, `--code-fg`, `--warning`, `--chart-primary`, `--chart-muted`, `--shadow` on `:root`, each mapped to a `--vscode-*` token. Components use only these aliases; there are no `#hex`, `rgb()` or `hsl()` literals in the stylesheet, the webview scripts or the provider's inline styles. Primary buttons take their border from `--button-border` so they stay outlined in High Contrast, where `button.background` is unset. The Canvas gate highlight uses `--gate-highlight` (`editor.findMatchHighlightBackground`) plus an outline in `--gate-highlight-border` (`editor.findMatchHighlightBorder`, which High Contrast themes set instead of a background); hover uses `--hover-bg`. Step mode (V2 F1) marks the current step with `--step-highlight` (`editor.stackFrameHighlightBackground`, the colour of the editor decoration on the step's line, falling back to `--gate-highlight`) and `--step-highlight-border` (`contrastActiveBorder`, High Contrast only). The 3D spheres read `--fg` (labels), `--desc` (wireframe, axes) and `--chart-primary` (arrow) at render time through the browser (a probe element resolves `var()`, a 1×1 canvas any colour syntax) and again whenever VS Code changes the theme (a `MutationObserver` on `<body>`'s class and `<html>`'s style).
 
 ---
 
@@ -556,12 +619,13 @@ state = {
 - **Large circuits**: Canvas gates drawings above `maxQubits` / `maxGates` behind a "Show drawing" button (no extra request).
 - **Runner latency**: since V2-GA the runner forks each request from a warm pool with Qiskit preloaded (`/extract` ≈ 15 ms on the Bell circuit, see `BACKEND_ARCHITECTURE.md`).
 - **Line mapping**: cursor moves are debounced (100 ms) and only change CSS classes; the mapped drawing is rebuilt only when a new extraction arrives.
+- **State Inspector (V2 F1)**: `/inspect` runs only on entering Step mode, on Refresh, or when the selection/file changes while in Step mode (V1 spec §14.1); a result whose circuit and extraction are unchanged is reused from the extension's cache without a request. Scrubbing is local. Three.js is loaded only on the first entry to Step mode. The 3D view renders **on change only** (step change, drag, resize, theme change, qubit window): there is no animation loop; `requestAnimationFrame` is used once per change to merge several changes into one frame (measured: 0 frames in 3 idle seconds; 7 step changes in one task → 1 frame). One WebGL renderer draws every sphere into its own rectangle (`setViewport` + `setScissor`) of a single canvas laid over the sphere grid, with one shared camera.
 
 ---
 
 ## 🧪 Testing
 
-- Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks.
+- Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks. `inspector.test.js` (V2 F1) tests the Step-mode state machine and the scrubber (`media/inspector-model.js`: requests, results, staleness, Refresh, superseded and cancelled requests, keys, gate clicks, the 12-qubit cap, sphere windows), then `circuit-views.js` + `inspector.js` together in the fake DOM (toggle, slider, the `.is-step` mark, gate click → step vs Live `revealLine`, the paused banner, errors as text, the mode kept in webview state). `inspector-controller.test.js` tests `InspectorController` (the inspected text, cache, STALE, Refresh sequencing, errors with `parameters`, cancel, `inspectStale`, and the decoration: whole line, no selection change, reveal, every way it is cleared). The 3D view itself needs a browser and is checked by hand (F5).
 - Compile: `npm run compile` (runs `node node_modules/typescript/bin/tsc -p ./`, which also works where `node_modules/.bin` files are not executable).
 - Lint is not configured yet: ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` fails. `npm run test` also fails because its `pretest` step runs lint. There are no VS Code integration tests yet (the stubbed unit tests above are all there is).
 - Manual verification: run the backend (backend README), press `F5`, and walk through the five tabs. The maintainers' checklist lives in `docs/handoff/UI_REBUILD.md` §10.3–§10.4 (not in this repository).
