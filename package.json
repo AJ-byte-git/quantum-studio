@@ -4,7 +4,7 @@
   "description": "Interactive Qiskit development environment for VS Code",
   "version": "0.0.1",
   "engines": {
-    "vscode": "^1.108.0"
+    "vscode": "^1.109.0"
   },
   "categories": [
     "Other"
