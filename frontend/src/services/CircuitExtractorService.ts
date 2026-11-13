@@ -112,6 +112,36 @@ export interface ExtractionResult {
 
 export type AnalyzeOp = 'simulate' | 'statevector' | 'noise' | 'optimize';
 export const ANALYZE_OPS: readonly AnalyzeOp[] = ['simulate', 'statevector', 'noise', 'optimize'];
+/** Every `/api/circuit/<op>` analysis endpoint: the Analyze cards' ops plus the State Inspector (V2-F1). */
+export type CircuitOp = AnalyzeOp | 'inspect';
+
+/** One step of `POST /api/circuit/inspect` (V2 spec §4.3). */
+export interface InspectStep {
+    /** Index in `qc.data` of the instruction just applied; null for step 0 (the initial state). */
+    index: number | null;
+    op: { name: string; qubits: number[]; line: number | null } | null;
+    /** Top 16 basis states by probability (> 1e-6); `basis` is little-endian (qubit 0 rightmost). */
+    amplitudes: { basis: string; re: number; im: number; probability: number }[];
+    /** Basis states above the threshold, including those not listed. */
+    totalNonZero: number;
+    /** One per qubit, from its reduced density matrix: x = ⟨X⟩, y = ⟨Y⟩, z = ⟨Z⟩. */
+    bloch: { x: number; y: number; z: number; purity: number }[];
+}
+
+/** The `result` of `POST /api/circuit/inspect`. */
+export interface InspectResult {
+    numQubits: number;
+    /** Qubit names as the text drawing shows them (`q_0`, `anc`, …). */
+    qubitLabels: string[];
+    /** `len(qc.data)`, including instructions after a stop or past the step cap. */
+    numInstructions: number;
+    /** Step 0 (initial state) plus one step per instruction evaluated. */
+    steps: InspectStep[];
+    /** More than 200 instructions: only the first 200 were evaluated. */
+    truncated: boolean;
+    /** The instruction the Inspector stopped before (measure, reset, control flow, non-unitary), or null. */
+    stoppedAt: { index: number; name: string; line: number | null; reason: string } | null;
+}
 
 export interface AnalyzeMeta {
     elapsedMs: number;
@@ -126,6 +156,8 @@ export interface AnalyzeResult {
     meta?: AnalyzeMeta;
     error?: string;
     code?: string;
+    /** V2 (F1): the unbound parameter names of a `UNBOUND_PARAMETERS` error. */
+    parameters?: string[];
     cancelled?: boolean;
 }
 
@@ -151,7 +183,10 @@ const ANALYZE_TIMEOUT_MS = 30_000;
 type PostOutcome<T> =
     | { kind: 'ok'; data: T }
     | { kind: 'cancelled' }
-    | { kind: 'error'; error: string; code: string; status?: number; line?: number; rule?: string };
+    | { kind: 'error'; error: string; code: string; status?: number; line?: number; rule?: string; parameters?: string[] };
+
+/** Unbound parameter names accepted from an error body (the backend sends at most this many). */
+const MAX_PARAMETER_NAMES = 1000;
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
@@ -180,14 +215,17 @@ export class CircuitExtractorService {
         return { success: true, circuits: data.circuits, error: null };
     }
 
-    /** `POST /api/circuit/<op>` (spec §12.4–§12.7). `payload` holds code, circuit and the op's params. */
-    async analyze(op: AnalyzeOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> {
+    /**
+     * `POST /api/circuit/<op>` (spec §12.4–§12.7, and `/inspect`, V2 spec §4.3).
+     * `payload` holds code, circuit and the op's params.
+     */
+    async analyze(op: CircuitOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> {
         const out = await this.postJson<AnalyzeResult>(`/api/circuit/${op}`, payload, { signal, timeoutMs: ANALYZE_TIMEOUT_MS });
         if (out.kind === 'cancelled') {
             return { success: false, cancelled: true };
         }
         if (out.kind === 'error') {
-            return { success: false, error: out.error, code: out.code };
+            return { success: false, error: out.error, code: out.code, parameters: out.parameters };
         }
         const data = out.data;
         if (!data || data.success !== true) {
@@ -257,7 +295,10 @@ export class CircuitExtractorService {
                 const error = (parsed && (parsed.error || parsed.message)) || `Request failed (HTTP ${res.status}).`;
                 const line = parsed && Number.isInteger(parsed.line) && parsed.line > 0 ? parsed.line : undefined;
                 const rule = parsed && typeof parsed.rule === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(parsed.rule) ? parsed.rule : undefined;
-                return { kind: 'error', error: String(error), code, status: res.status, line, rule };
+                const parameters = parsed && Array.isArray(parsed.parameters)
+                    ? parsed.parameters.filter((p: unknown): p is string => typeof p === 'string').slice(0, MAX_PARAMETER_NAMES)
+                    : undefined;
+                return { kind: 'error', error: String(error), code, status: res.status, line, rule, parameters };
             }
             if (parsed === undefined) {
                 return { kind: 'error', error: 'The backend returned an invalid response.', code: CLIENT_ERROR_CODES.invalidResponse, status: res.status };

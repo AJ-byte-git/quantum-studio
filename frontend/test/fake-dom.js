@@ -54,17 +54,24 @@ function createEnvironment() {
     const byId = new Map();
     const posted = [];
     const windowHandlers = {};
+    const documentHandlers = {};
+    let webviewState;
     const document = {
+        body: new FakeNode('body'),
         getElementById(id) { if (!byId.has(id)) { const n = new FakeNode('div'); n.id = id; byId.set(id, n); } return byId.get(id); },
         createElement: tag => new FakeNode(tag),
         createTextNode: t => new FakeText(t),
         createDocumentFragment: () => new FakeFragment(),
         querySelectorAll: () => [],
-        addEventListener() {},
-        dispatchEvent() {},
+        addEventListener(type, fn) { (documentHandlers[type] = documentHandlers[type] || []).push(fn); },
+        dispatchEvent(ev) { (documentHandlers[ev.type] || []).forEach(h => h(ev)); return true; },
     };
     const window = {
-        vscode: { postMessage: m => posted.push(m) },
+        vscode: {
+            postMessage: m => posted.push(m),
+            getState: () => webviewState,
+            setState: s => { webviewState = s; },
+        },
         addEventListener(type, fn) { (windowHandlers[type] = windowHandlers[type] || []).push(fn); },
     };
     /** Deliver a message from the extension to the webview. */

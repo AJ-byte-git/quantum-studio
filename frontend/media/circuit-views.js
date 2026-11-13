@@ -14,6 +14,16 @@
    DOM event (on document): 'circuitSelectionChanged', detail { uri, name, circuit, reason }
      reason: 'user' | 'auto' (re-extraction changed it) | 'file' (active file changed)
 
+   Hooks for inspector.js (Canvas Step mode, V2 spec §4, "F1"):
+     window.circuitStore.registerStepMode(hooks) → hooks = {
+         stepping(uri)        Step mode is on: the Live status line is hidden, Refresh is the inspector's
+         drawing(uri)         the inspected circuit to draw instead of the live one, or null (Live drawing)
+         current(uri)         instruction indices of the current step (marked .is-step)
+         jump(uri, indices)   a gate span of the drawn snapshot was clicked
+         refresh(uri) }       the Canvas Refresh button in Step mode
+     window.circuitStore.renderCanvas()        re-render Canvas (drawing, highlight, status)
+     window.circuitStore.highlightStep()       re-apply only the highlight (a step change)
+
    Line mapping (V2 spec §5, "F2"): the Canvas drawing is built from text
    nodes plus <span>s taken from the circuit's `drawingMap`. The extension
    posts `cursorLine` (Canvas highlights the instructions from that line);
@@ -57,6 +67,17 @@
     let slowTimer = null;
     let tickTimer = null;
     let copiedTimer = null;
+    /** Canvas Step mode hooks from inspector.js (V2 F1), or null. */
+    let stepMode = null;
+
+    function isStepping(uri) {
+        return !!(stepMode && uri && stepMode.stepping(uri));
+    }
+
+    /** In Step mode with a result: the inspected circuit (its drawing matches the steps). */
+    function stepDrawing(uri) {
+        return isStepping(uri) ? (stepMode.drawing(uri) || null) : null;
+    }
 
     function entryFor(uri) {
         if (!uri) return null;
@@ -407,9 +428,11 @@
         if (!uri || !e) return;
 
         const has = e.circuits.length > 0;
-        renderErrorBox('canvas', !has && e.status === 'error' ? e : null);
+        const snapshot = stepDrawing(uri);
+        renderErrorBox('canvas', !has && !snapshot && e.status === 'error' ? e : null);
 
-        const c = has ? (selectedCircuit(uri) || e.circuits[e.circuits.length - 1]) : null;
+        // Step mode draws the circuit that was inspected, not the latest extraction (V2 F1).
+        const c = snapshot || (has ? (selectedCircuit(uri) || e.circuits[e.circuits.length - 1]) : null);
         const cfg = state.activeFile.config || {};
         const maxQ = typeof cfg.maxQubits === 'number' ? cfg.maxQubits : 25;
         const maxG = typeof cfg.maxGates === 'number' ? cfg.maxGates : 100;
@@ -436,6 +459,7 @@
 
         const copyBtn = $('canvas-copy');
         if (!copiedTimer) copyBtn.disabled = !(c && c.textDraw);
+        $('canvas-drawing-wrap').classList.toggle('is-stepping', !!snapshot);
         renderCanvasStatus(e);
     }
 
@@ -444,6 +468,13 @@
         const line = $('canvas-status');
         const stale = $('canvas-stale');
         if (!line || !stale) return;
+        // Step mode: inspector.js shows its own status (running, paused, cancelled).
+        if (isStepping(activeUri())) {
+            show(line, false);
+            show(stale, false);
+            line.dataset.state = 'step';
+            return;
+        }
         // Ticking "Still running… Ns": update the number in place so the
         // Cancel button keeps keyboard focus.
         if (e && e.status === 'slow' && line.dataset.state === 'slow') {
@@ -597,12 +628,24 @@
             && origin.bodyLines.some(block => Array.isArray(block) && block.some(inner => originHasLine(inner, line)));
     }
 
-    /** Highlights every instruction whose line, a line of its call chain, or a line inside its body, is the cursor line. */
+    /**
+     * Highlights every instruction whose line, a line of its call chain, or a
+     * line inside its body, is the cursor line. In Step mode (V2 F1) it marks
+     * the current step's instruction instead (.is-step), and the cursor is ignored.
+     */
     function applyHighlight() {
         if (!drawn) return;
-        drawn.lit.forEach(span => span.classList.remove('is-hl'));
+        drawn.lit.forEach(span => span.classList.remove('is-hl', 'is-step'));
         drawn.lit = [];
         const uri = activeUri();
+        if (drawn.uri === uri && stepDrawing(uri) === drawn.circuit) {
+            (stepMode.current(uri) || []).forEach(i => (drawn.spans.get(i) || []).forEach(span => {
+                span.classList.add('is-step');
+                drawn.lit.push(span);
+            }));
+            keepStepInView();
+            return;
+        }
         const e = activeEntry();
         const line = uri ? state.cursor[uri] : null;
         if (!e || drawn.uri !== uri || !Number.isInteger(line)
@@ -617,26 +660,60 @@
         });
     }
 
+    /** Wide circuits scroll inside the drawing: keep the current step's gate in view (horizontally only). */
+    function keepStepInView() {
+        const wrap = $('canvas-drawing-wrap');
+        if (!wrap || !drawn.lit.length || typeof wrap.getBoundingClientRect !== 'function') return;
+        const box = wrap.getBoundingClientRect();
+        if (!box.width) return;
+        let left = Infinity;
+        let right = -Infinity;
+        drawn.lit.forEach(span => {
+            const r = span.getBoundingClientRect();
+            left = Math.min(left, r.left);
+            right = Math.max(right, r.right);
+        });
+        const margin = 16;
+        if (left < box.left) wrap.scrollLeft -= box.left - left + margin;
+        else if (right > box.right) wrap.scrollLeft += Math.min(right - box.right + margin, left - box.left - margin);
+    }
+
     function setHover(span, on) {
         if (!drawn || !span) return;
         gatesOf(span).forEach(i => (drawn.spans.get(i) || []).forEach(s => s.classList.toggle('is-hover', on)));
+    }
+
+    /** True while the drawing shows Step mode's inspected circuit (gate clicks pick steps). */
+    function drawingIsStep() {
+        return !!drawn && stepDrawing(drawn.uri) === drawn.circuit;
+    }
+
+    /** The gate span under an event: any mapped span in Step mode, only line-linked ones in Live mode. */
+    function spanAt(ev) {
+        if (!ev.target.closest) return null;
+        return ev.target.closest(drawingIsStep() ? '.gate-span' : '.gate-span.is-linked');
     }
 
     function wireDrawing() {
         const drawing = $('canvas-drawing');
         if (!drawing) return;
         drawing.addEventListener('mouseover', ev => {
-            const span = ev.target.closest && ev.target.closest('.gate-span.is-linked');
+            const span = spanAt(ev);
             if (span) setHover(span, true);
         });
         drawing.addEventListener('mouseout', ev => {
-            const span = ev.target.closest && ev.target.closest('.gate-span.is-linked');
+            const span = spanAt(ev);
             if (span) setHover(span, false);
         });
-        // Canvas → Editor: reveal and select the gate's line.
         drawing.addEventListener('click', ev => {
-            const span = ev.target.closest && ev.target.closest('.gate-span.is-linked');
+            const span = spanAt(ev);
             if (!span || !drawn) return;
+            // Step mode (V2 F1, decision D1): jump to that gate's step.
+            if (drawingIsStep()) {
+                stepMode.jump(drawn.uri, gatesOf(span));
+                return;
+            }
+            // Canvas → Editor: reveal and select the gate's line.
             const line = gatesOf(span).map(i => lineOf(drawn.circuit, i)).find(n => n !== null);
             if (line !== undefined) vscode.postMessage({ type: 'revealLine', uri: drawn.uri, line });
         });
@@ -656,7 +733,8 @@
         const showBtn = $('canvas-show-drawing');
 
         if (copyBtn) copyBtn.addEventListener('click', () => {
-            const c = selectedCircuit(activeUri());
+            // What is drawn (in Step mode the inspected circuit), else the selection.
+            const c = (drawn && drawn.circuit) || selectedCircuit(activeUri());
             if (!c || !c.textDraw) return;
             copyText(c.textDraw).then(() => {
                 const label = $('canvas-copy-label');
@@ -671,12 +749,15 @@
         });
 
         if (refreshBtn) refreshBtn.addEventListener('click', () => {
-            vscode.postMessage({ type: 'extractRefresh' });
+            const uri = activeUri();
+            // Step mode (V2 F1): re-extract, then re-inspect.
+            if (isStepping(uri)) stepMode.refresh(uri);
+            else vscode.postMessage({ type: 'extractRefresh' });
         });
 
         if (showBtn) showBtn.addEventListener('click', () => {
             const uri = activeUri();
-            const c = selectedCircuit(uri);
+            const c = stepDrawing(uri) || selectedCircuit(uri);
             if (!c) return;
             revealed.add(uri + '\n' + c.name);
             renderCanvas();
@@ -708,6 +789,9 @@
         select: selectCircuit,
         mountSelector: slot => { if (slot) { selectorSlots.add(slot); renderSelector(slot); } },
         subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn); },
+        registerStepMode: hooks => { stepMode = hooks || null; renderCanvas(); },
+        renderCanvas: () => renderCanvas(),
+        highlightStep: () => applyHighlight(),
     };
 
     wireCanvas();

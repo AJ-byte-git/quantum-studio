@@ -1,0 +1,11 @@
+# Files left out of the packaged extension (.vsix).
+#
+# Three.js (V2-F1, Canvas Step mode): the webview loads only these two build
+# files (three.module.js imports three.core.js). The rest of the package
+# (sources, examples, other builds: ~1,260 files, about 5 MB compressed) is
+# not needed at runtime.
+node_modules/three/**
+!node_modules/three/build/three.module.js
+!node_modules/three/build/three.core.js
+!node_modules/three/LICENSE
+!node_modules/three/package.json

@@ -248,7 +248,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
 ### Automated Tests
 
-`npm run test:unit` runs the stubbed unit tests in `frontend/test/` (no VS Code needed; see FRONTEND_ARCHITECTURE.md → Testing). Add a test there when you change `DiagnosticsController`, `LiveCircuitController` or the Monitor card.
+`npm run test:unit` runs the stubbed unit tests in `frontend/test/` (no VS Code needed; see FRONTEND_ARCHITECTURE.md → Testing). Add a test there when you change `DiagnosticsController`, `LiveCircuitController`, `InspectorController`, the Monitor card or Canvas Step mode (`inspector-model.js` holds the Step-mode state machine without any DOM, so most of its behaviour can be tested there). The 3D Bloch view (`bloch-view.js`) needs a browser with WebGL: check it by hand in the Extension Development Host (F5).
+
+Three.js is a runtime dependency pinned to an exact version (`"three": "0.186.1"`, no `^`). To upgrade it, install the new exact version (`npm install --save-exact three@<version>`), check that `node_modules/three/build/three.module.js` and `three.core.js` still exist (the webview loads exactly these two, and `.vscodeignore` keeps only them in the `.vsix`), and try Step mode in Dark, Light and High Contrast.
 
 There are no VS Code integration tests yet. `npm run test` is wired to `vscode-test`, but its `pretest` step runs `npm run lint`, which currently fails (see [Linting](#linting)), so it does not run today.
 

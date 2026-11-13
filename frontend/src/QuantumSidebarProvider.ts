@@ -16,6 +16,7 @@ import { CircuitExtractorService, ANALYZE_OPS, AnalyzeOp } from './services/Circ
 import { LiveCircuitController } from './services/LiveCircuitController';
 import { LineMappingController } from './services/LineMappingController';
 import { DiagnosticsController } from './services/DiagnosticsController';
+import { InspectorController } from './services/InspectorController';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
@@ -30,6 +31,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private readonly _lines: LineMappingController;
   /** Quantum lint squiggles + Problems entries (V2 spec §6). */
   private readonly _diagnostics: DiagnosticsController;
+  /** Canvas Step mode: /inspect requests, staleness, current-step decoration (V2 spec §4). */
+  private readonly _inspector: InspectorController;
   /** In-flight Analyze requests, keyed by the webview's requestId. */
   private readonly _analyzeRequests = new Map<string, AbortController>();
   /** Last `activeFile` payload posted, to skip identical re-posts. */
@@ -59,6 +62,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       this._live,
       msg => { this._view?.webview.postMessage(msg); },
       doc => this._isLiveEligible(doc),
+    );
+    this._inspector = new InspectorController(
+      this._live,
+      this._extractor,
+      msg => { this._view?.webview.postMessage(msg); },
     );
   }
   private logger: ErrorLogger;
@@ -92,6 +100,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._runLiveNow({ force: true });
           this._lines.onWebviewReady();
           this._diagnostics.onWebviewReady();
+          this._inspector.onWebviewReset();
           this._flushPendingShowSettings();
           this._flushPendingChatPrefill();
           break;
@@ -256,6 +265,20 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._analyzeRequests.get(String(data.requestId))?.abort();
           break;
         }
+        case 'inspectRun': {
+          // Canvas Step mode (V2 spec §4): one /inspect request for the selected circuit.
+          this._inspector.run(data).catch(err => this.logger.log('inspectRun failed', err));
+          break;
+        }
+        case 'inspectCancel': {
+          this._inspector.cancel(data.requestId);
+          break;
+        }
+        case 'inspectStep': {
+          // The current step's source line, or null: an editor decoration only (no cursor move).
+          this._inspector.showStep(data.uri, data.line);
+          break;
+        }
       }
     });
 
@@ -265,6 +288,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         this._runLiveNow();
         this._flushPendingShowSettings();
         this._flushPendingChatPrefill();
+      } else {
+        // A hidden webview view is unloaded with its Step state: drop the step mark.
+        this._inspector.onWebviewReset();
       }
     });
 
@@ -306,6 +332,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       this._runLiveNow({ force: true });
     } else {
       this._live.reset();
+      this._inspector.reset();
     }
   }
 
@@ -707,6 +734,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     const mediaJs = (name: string) => webview.asWebviewUri(
       vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', name)
     );
+    // Canvas Step mode (V2 spec §4): Three.js (pinned in package.json, bundled from
+    // node_modules, no CDN) and the 3D Bloch view are import()ed by inspector.js on the
+    // first entry to Step mode. three.module.js imports ./three.core.js next to it.
+    const threeUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this._extensionUri, 'node_modules', 'three', 'build', 'three.module.js')
+    );
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -717,7 +750,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     <link rel="stylesheet" href="${codiconCssUri}">
     <link rel="stylesheet" href="${sidebarCssUri}">
 </head>
-<body>
+<body data-three-uri="${threeUri}" data-bloch-uri="${mediaJs('bloch-view.js')}">
     <div class="tabs" id="nav-tabs" role="tablist" aria-label="Quantum Studio">
         <button class="tab active" id="tab-monitor" role="tab" aria-selected="true" aria-controls="monitor-view" data-view="monitor" title="Monitor" aria-label="Monitor">
             <i class="codicon codicon-dashboard" aria-hidden="true"></i><span class="tab-label">Monitor</span>
@@ -885,6 +918,15 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div>Open a .py file with Qiskit code to see your circuit here</div>
             </div>
             <div id="canvas-main" hidden>
+                <!-- V2 F1: Live | Step (inspector.js) -->
+                <div id="canvas-mode" class="segmented" role="radiogroup" aria-label="Canvas mode">
+                    <button type="button" id="canvas-mode-live" class="segment is-on" role="radio" aria-checked="true" data-mode="live">
+                        <i class="codicon codicon-pulse" aria-hidden="true"></i><span>Live</span>
+                    </button>
+                    <button type="button" id="canvas-mode-step" class="segment" role="radio" aria-checked="false" data-mode="step" tabindex="-1">
+                        <i class="codicon codicon-debug-step-over" aria-hidden="true"></i><span>Step</span>
+                    </button>
+                </div>
                 <div data-circuit-selector hidden></div>
                 <div id="canvas-error" class="error-box" hidden>
                     <div id="canvas-error-text"></div>
@@ -899,9 +941,26 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div id="canvas-drawing-wrap" class="drawing" hidden>
                     <pre id="canvas-drawing"></pre>
                 </div>
+                <div id="inspector-scrubber" class="scrubber" role="group" aria-label="Step through the circuit" hidden>
+                    <button type="button" id="inspector-prev" class="btn-secondary icon-btn" aria-label="Previous step" title="Previous step (←)">
+                        <i class="codicon codicon-chevron-left" aria-hidden="true"></i>
+                    </button>
+                    <input type="range" id="inspector-slider" class="slider" min="0" max="0" step="1" value="0" aria-label="Step">
+                    <button type="button" id="inspector-next" class="btn-secondary icon-btn" aria-label="Next step" title="Next step (→)">
+                        <i class="codicon codicon-chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <span id="inspector-step-label" class="scrubber-label">step 0 / 0</span>
+                </div>
                 <div id="canvas-status" class="status-line" role="status" aria-live="polite"></div>
                 <div id="canvas-stale" class="banner-warning" hidden>
                     <i class="codicon codicon-warning" aria-hidden="true"></i><span>Showing last valid state</span>
+                </div>
+                <div id="inspector-status" class="status-line" role="status" aria-live="polite" hidden></div>
+                <div id="inspector-paused" class="banner-warning inspector-paused" role="status" hidden>
+                    <i class="codicon codicon-warning" aria-hidden="true"></i>
+                    <span class="inspector-paused-text">Paused, code changed. Refresh to re-run</span>
+                    <button type="button" id="inspector-paused-refresh" class="link-btn">Refresh</button>
+                    <span id="inspector-paused-note" class="inspector-paused-note" hidden></span>
                 </div>
                 <div class="btn-row canvas-actions">
                     <button type="button" id="canvas-copy" class="btn-secondary" disabled>
@@ -911,6 +970,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                         <i class="codicon codicon-refresh" aria-hidden="true"></i><span>Refresh</span>
                     </button>
                 </div>
+                <!-- V2 F1: Step mode state panel (amplitudes, Bloch spheres); built by inspector.js -->
+                <div id="inspector-panel" class="card inspector-panel" hidden></div>
             </div>
         </div>
 
@@ -1547,11 +1608,14 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
   <script src="${mediaJs('tabs.js')}"></script>
   <script src="${mediaJs('circuit-views.js')}"></script>
   <script src="${mediaJs('analyze.js')}"></script>
+  <script src="${mediaJs('inspector-model.js')}"></script>
+  <script src="${mediaJs('inspector.js')}"></script>
   </body>
   </html>`;
   }
 
   public dispose(): void {
+    this._inspector.dispose();
     this._diagnostics.dispose();
     this._lines.dispose();
     this._live.dispose();

@@ -11,6 +11,9 @@ class Diagnostic { constructor(range, message, severity) { this.range = range; t
 class CodeAction { constructor(title, kind) { this.title = title; this.kind = kind; } }
 const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 };
 const CodeActionKind = { QuickFix: 'quickfix' };
+class ThemeColor { constructor(id) { this.id = id; } }
+const OverviewRulerLane = { Left: 1, Center: 2, Right: 4, Full: 7 };
+const TextEditorRevealType = { Default: 0, InCenter: 1, InCenterIfOutsideViewport: 2, AtTop: 3 };
 
 class EventEmitter {
     constructor() { this.handlers = []; this.event = h => { this.handlers.push(h); return new Disposable(); }; }
@@ -28,10 +31,13 @@ function makeEvent() {
 function createStub() {
     const settings = {};
     const collections = [];
+    const decorationTypes = [];
     const stub = {
         Disposable, Range, Diagnostic, CodeAction, EventEmitter, DiagnosticSeverity, CodeActionKind,
+        ThemeColor, OverviewRulerLane, TextEditorRevealType,
         __settings: settings,
         __collections: collections,
+        __decorationTypes: decorationTypes,
         languages: {
             createDiagnosticCollection(name) {
                 const entries = new Map();
@@ -49,13 +55,28 @@ function createStub() {
             onDidSaveTextDocument: makeEvent(),
             onDidChangeConfiguration: makeEvent(),
         },
-        window: { onDidChangeActiveTextEditor: makeEvent(), onDidChangeVisibleTextEditors: makeEvent() },
+        window: {
+            onDidChangeActiveTextEditor: makeEvent(),
+            onDidChangeVisibleTextEditors: makeEvent(),
+            activeTextEditor: undefined,
+            visibleTextEditors: [],
+            createTextEditorDecorationType(options) {
+                const type = { options, disposed: false, dispose() { this.disposed = true; } };
+                decorationTypes.push(type);
+                return type;
+            },
+        },
     };
     return stub;
 }
 
+let installed;
+
+/** Idempotent: every test file gets the same stub (the compiled modules hold on to it). */
 function install() {
+    if (installed) return installed;
     const stub = createStub();
+    installed = stub;
     const load = Module._load;
     Module._load = function (request, ...rest) {
         return request === 'vscode' ? stub : load.call(this, request, ...rest);
@@ -81,4 +102,17 @@ function makeDoc(text, version = 1, uri = 'file:///a.py') {
     return doc;
 }
 
-module.exports = { install, makeDoc };
+/** An editor showing `doc`: records decorations and reveals; `selection` is never touched by us. */
+function makeEditor(doc) {
+    const selection = { anchor: { line: 0, character: 0 }, active: { line: 0, character: 0 } };
+    return {
+        document: doc,
+        selection,
+        decorations: new Map(),
+        reveals: [],
+        setDecorations(type, ranges) { this.decorations.set(type, ranges); },
+        revealRange(range, how) { this.reveals.push({ range, how }); },
+    };
+}
+
+module.exports = { install, makeDoc, makeEditor };
