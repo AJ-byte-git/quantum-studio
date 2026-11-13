@@ -1,9 +1,25 @@
 import * as vscode from 'vscode';
-import * as http from 'http';
-import * as net from 'net';
+import { startCallbackServer } from './LoginCallbackServer';
+import {
+    BackendUnavailableError,
+    NotAuthenticatedError,
+    TokenManager,
+    TokenGrant,
+} from './TokenManager';
+
+export { BackendUnavailableError, NotAuthenticatedError } from './TokenManager';
 
 const BACKEND_URL = 'http://localhost:3000';
-const SECRET_KEY = 'quantum-studio.access_token';
+const LOGIN_TIMEOUT_MS = 120_000;
+const EXCHANGE_TIMEOUT_MS = 10_000;
+
+/** A non-2xx answer from `authenticatedGet`; the message keeps the historical `HTTP <status>: <body>` shape. */
+export class HttpStatusError extends Error {
+    constructor(public readonly status: number, body: string) {
+        super(`HTTP ${status}: ${body}`);
+        this.name = 'HttpStatusError';
+    }
+}
 
 export interface AuthUser {
     sub: string;
@@ -16,18 +32,22 @@ export interface AuthUser {
 /**
  * AuthService — singleton that manages Keycloak authentication for the VS Code extension.
  *
- * Login flow:
- *  1. Spin up a one-shot local HTTP callback server on a random available port.
- *  2. Open the browser to /api/auth/login?redirect=http://localhost:<port>/callback
- *  3. Backend (post Keycloak login) redirects browser to callback URL with ?token=<jwt>
- *  4. The local server picks up the token, closes itself, and stores the JWT.
- *  5. Validate the token against /api/auth/me (Bearer) to get the user profile.
+ * Login flow (V2-AUTH):
+ *  1. Start a one-shot local server on 127.0.0.1:<random port>/callback/<random secret>.
+ *  2. Open the browser at /api/auth/login?redirect=<that url>&nonce=<n>.
+ *  3. After the Keycloak login the backend redirects the browser to the local server
+ *     with a one-time `code` (never a token).
+ *  4. POST /api/auth/exchange {code} returns the access + refresh tokens, which the
+ *     TokenManager keeps in SecretStorage.
+ *  5. GET /api/auth/me (Bearer) fills in the user profile.
+ *
+ * All tokens are owned by TokenManager: refresh, retry and expiry live there.
  */
 export class AuthService {
     private static _instance: AuthService;
     private _currentUser: AuthUser | null = null;
-    private _secrets: vscode.SecretStorage | null = null;
-    private _token: string | null = null;
+    private _tokens: TokenManager | null = null;
+    private _loginInFlight: Promise<void> | null = null;
     private readonly _onAuthChanged = new vscode.EventEmitter<AuthUser | null>();
 
     public readonly onAuthChanged = this._onAuthChanged.event;
@@ -44,119 +64,120 @@ export class AuthService {
     // ─── Lifecycle ────────────────────────────────────────────────────────────
 
     public async initialize(context: vscode.ExtensionContext): Promise<AuthUser | null> {
-        this._secrets = context.secrets;
+        this._tokens?.dispose();
+        const tokens = new TokenManager({
+            secrets: context.secrets,
+            backendUrl: BACKEND_URL,
+            onSessionExpired: () => this._notifySessionExpired(),
+        });
+        this._tokens = tokens;
+        context.subscriptions.push({ dispose: () => tokens.dispose() });
 
-        // Try stored token first
-        const stored = await Promise.resolve(this._secrets.get(SECRET_KEY)).catch(() => null);
-        if (stored) {
-            this._token = stored;
-            try {
-                const user = await this._getMeWithBearer(stored);
-                this._currentUser = user;
-                this._onAuthChanged.fire(user);
-                return user;
-            } catch {
-                await this._clearToken();
+        // The session ended (expired) or changed in another VS Code window.
+        tokens.onDidChangeSession(({ signedIn }) => {
+            if (signedIn) {
+                this.getStatus().then((user) => { if (user) this._onAuthChanged.fire(user); }).catch(() => { });
+            } else if (this._currentUser) {
+                this._currentUser = null;
+                this._onAuthChanged.fire(null);
             }
-        }
+        });
 
-        return null;
+        await tokens.ready();
+        if (!tokens.hasSession) return null;
+
+        const user = await this.getStatus();
+        if (user) this._onAuthChanged.fire(user);
+        return user;
     }
 
     // ─── Public API ───────────────────────────────────────────────────────────
 
     /**
-     * Opens the Keycloak login page in the system browser via a local callback server.
-     * After the user logs in, Keycloak -> backend -> redirects to our local server with the JWT.
+     * Opens the Keycloak login page in the system browser; completes when the user
+     * has signed in (or the 2-minute window ran out).
      */
-    public async login(): Promise<void> {
-        const port = await this._getFreePort();
-        const callbackUrl = `http://localhost:${port}/callback`;
+    public login(): Promise<void> {
+        if (!this._loginInFlight) {
+            this._loginInFlight = this._login().finally(() => { this._loginInFlight = null; });
+        }
+        return this._loginInFlight;
+    }
 
-        const token = await new Promise<string | null>((resolve) => {
-            let resolved = false;
+    private async _login(): Promise<void> {
+        const tokens = this._requireTokens();
+        const callback = await startCallbackServer(LOGIN_TIMEOUT_MS);
 
-            const server = http.createServer((req, res) => {
-                if (!req.url) { res.end(); return; }
-                const url = new URL(req.url, `http://localhost:${port}`);
-                const token = url.searchParams.get('token');
+        const loginUrl = `${BACKEND_URL}/api/auth/login`
+            + `?redirect=${encodeURIComponent(callback.redirectUrl)}&nonce=${encodeURIComponent(callback.nonce)}`;
+        // Opening is async and can fail; the timeout below still ends the attempt.
+        void Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(loginUrl))).catch(() => { });
 
-                // Respond with a nice success page
-                res.writeHead(200, { 'Content-Type': 'text/html' });
-                res.end(`<!DOCTYPE html><html><head><title>Quantum Studio</title>
-                <style>body{font-family:system-ui;display:flex;flex-direction:column;align-items:center;
-                justify-content:center;height:100vh;margin:0;background:#1e1e2e;color:#cdd6f4;}
-                h1{font-size:2rem}</style></head><body>
-                <h1>✅ Signed in!</h1><p>You can close this tab and return to VS Code.</p>
-                <script>setTimeout(()=>window.close(),2000)</script>
-                </body></html>`);
+        const outcome = await callback.result;
+        callback.close();
 
-                if (token && !resolved) {
-                    resolved = true;
-                    server.close();
-                    resolve(token);
-                }
-            });
-
-            server.listen(port, 'localhost', () => {
-                // Open the browser to backend login, telling it to redirect here after auth
-                const loginUrl = `${BACKEND_URL}/api/auth/login?redirect=${encodeURIComponent(callbackUrl)}`;
-                vscode.env.openExternal(vscode.Uri.parse(loginUrl));
-            });
-
-            // Timeout after 2 minutes
-            setTimeout(() => {
-                if (!resolved) {
-                    resolved = true;
-                    server.close();
-                    resolve(null);
-                }
-            }, 120_000);
-        });
-
-        if (token) {
-            this._token = token;
-            if (this._secrets) {
-                await this._secrets.store(SECRET_KEY, token);
-            }
-            try {
-                const user = await this._getMeWithBearer(token);
-                this._currentUser = user;
-                this._onAuthChanged.fire(user);
-                vscode.window.showInformationMessage(`✅ Signed in as ${user.name || user.preferredUsername}`);
-            } catch {
-                vscode.window.showErrorMessage('Signed in but failed to fetch user profile. Token may be invalid.');
-            }
-        } else {
+        if (outcome.kind === 'timeout') {
             vscode.window.showWarningMessage('Sign-in cancelled or timed out (2 min).');
+            return;
+        }
+        if (outcome.kind === 'error') {
+            vscode.window.showErrorMessage('Sign-in failed or was cancelled. Please try again.');
+            return;
+        }
+
+        let grant: TokenGrant;
+        try {
+            grant = await this._exchange(outcome.code);
+        } catch (err) {
+            const message = err instanceof BackendUnavailableError
+                ? 'Signed in, but the Quantum Studio backend could not be reached to finish. Please try again.'
+                : 'Sign-in could not be completed (the sign-in code was rejected). Please try again.';
+            vscode.window.showErrorMessage(message);
+            return;
+        }
+        await tokens.setSession(grant);
+
+        try {
+            const user = await this._fetchMe();
+            this._currentUser = user;
+            this._onAuthChanged.fire(user);
+            vscode.window.showInformationMessage(`✅ Signed in as ${user.name || user.preferredUsername}`);
+        } catch {
+            vscode.window.showErrorMessage('Signed in but failed to fetch user profile. Please try again.');
         }
     }
 
     /**
-     * Clears the stored token and fires the auth changed event.
+     * Ends the session: the backend revokes the tokens at Keycloak (back-channel, no
+     * browser tab; errors ignored), then the tokens are cleared locally.
      */
     public async logout(): Promise<void> {
-        const logoutUrl = `${BACKEND_URL}/api/auth/logout`;
-        await vscode.env.openExternal(vscode.Uri.parse(logoutUrl));
-        await this._clearToken();
+        await this._tokens?.signOut();
         this._currentUser = null;
         this._onAuthChanged.fire(null);
         vscode.window.showInformationMessage('Signed out of Quantum Studio.');
     }
 
     /**
-     * Validates current token against the backend. Returns null if not authenticated.
+     * Validates the session against the backend. Returns null if not signed in.
+     * If the backend is only unreachable the user stays signed in: the cached profile is returned.
      */
     public async getStatus(): Promise<AuthUser | null> {
-        if (!this._token) {
+        if (!this._tokens?.hasSession) {
             this._currentUser = null;
             return null;
         }
         try {
-            const user = await this._getMeWithBearer(this._token);
+            const user = await this._fetchMe();
             this._currentUser = user;
             return user;
-        } catch {
+        } catch (err) {
+            const rejected = err instanceof NotAuthenticatedError
+                || (err instanceof HttpStatusError && (err.status === 401 || err.status === 403));
+            if (!rejected) {
+                // Network trouble, backend down or a server error: not a sign-out. Keep what we know.
+                return this._currentUser;
+            }
             this._currentUser = null;
             return null;
         }
@@ -167,62 +188,73 @@ export class AuthService {
         return this._currentUser;
     }
 
-    /** Performs an authenticated GET using the Bearer token. */
+    /**
+     * fetch() against the backend with the Bearer token: refreshes an expiring token first
+     * and retries once after a 401/403. `path` starts with `/`.
+     * @throws NotAuthenticatedError when signed out, BackendUnavailableError when a refresh can't reach the backend
+     */
+    public async authFetch(path: string, init?: RequestInit): Promise<Response> {
+        return this._requireTokens().authFetch(path, init);
+    }
+
+    /** Performs an authenticated GET and returns the parsed JSON body. */
     public async authenticatedGet(path: string): Promise<unknown> {
-        if (!this._token) throw new Error('Not authenticated');
-        return this._getWithHeaders(path, {
-            'Authorization': `Bearer ${this._token}`,
-            'Accept': 'application/json',
-        });
+        const res = await this.authFetch(path, { method: 'GET', headers: { Accept: 'application/json' } });
+        const body = await res.text();
+        if (!res.ok) {
+            throw new HttpStatusError(res.status, body);
+        }
+        try { return JSON.parse(body); } catch { return {}; }
     }
 
     // ─── Private helpers ──────────────────────────────────────────────────────
 
-    private async _getMeWithBearer(token: string): Promise<AuthUser> {
-        const data = await this._getWithHeaders('/api/auth/me', {
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/json',
-        });
-        return data as AuthUser;
+    private _requireTokens(): TokenManager {
+        if (!this._tokens) throw new NotAuthenticatedError();
+        return this._tokens;
     }
 
-    private async _clearToken(): Promise<void> {
-        this._token = null;
-        if (this._secrets) {
-            await Promise.resolve(this._secrets.delete(SECRET_KEY)).catch(() => { });
-        }
+    private async _fetchMe(): Promise<AuthUser> {
+        return await this.authenticatedGet('/api/auth/me') as AuthUser;
     }
 
-    private _getWithHeaders(path: string, headers: Record<string, string>): Promise<unknown> {
-        return new Promise((resolve, reject) => {
-            const req = http.request(
-                { hostname: 'localhost', port: 3000, path, method: 'GET', headers },
-                (res) => {
-                    let body = '';
-                    res.on('data', (c) => (body += c));
-                    res.on('end', () => {
-                        if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-                            try { resolve(JSON.parse(body)); } catch { resolve({}); }
-                        } else {
-                            reject(new Error(`HTTP ${res.statusCode}: ${body}`));
-                        }
-                    });
-                }
-            );
-            req.on('error', reject);
-            req.end();
-        });
-    }
-
-    /** Find a free port on localhost. */
-    private _getFreePort(): Promise<number> {
-        return new Promise((resolve, reject) => {
-            const srv = net.createServer();
-            srv.listen(0, 'localhost', () => {
-                const port = (srv.address() as net.AddressInfo).port;
-                srv.close(() => resolve(port));
+    /** POST /api/auth/exchange: the one-time code → the tokens. */
+    private async _exchange(code: string): Promise<TokenGrant> {
+        let res: Response;
+        try {
+            res = await fetch(`${BACKEND_URL}/api/auth/exchange`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ code }),
+                signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS),
             });
-            srv.on('error', reject);
-        });
+        } catch {
+            throw new BackendUnavailableError();
+        }
+        let body: any;
+        try { body = await res.json(); } catch { body = undefined; }
+        if (res.status === 200 && typeof body?.accessToken === 'string' && typeof body.refreshToken === 'string') {
+            return { accessToken: body.accessToken, refreshToken: body.refreshToken, expiresIn: Number(body.expiresIn) };
+        }
+        if (res.status >= 500 || res.status === 429) throw new BackendUnavailableError();
+        throw new NotAuthenticatedError('The sign-in code was rejected.');
     }
+
+    /** One notification when the session really expired; TokenManager de-duplicates per sign-in. */
+    private _notifySessionExpired(): void {
+        void Promise.resolve(vscode.window.showWarningMessage('Your Quantum Studio sign-in has expired.', 'Sign in'))
+            .then((choice) => { if (choice === 'Sign in') return this.login(); })
+            .catch(() => { });
+    }
+}
+
+/** Short reason for a failed fetch(): `ECONNREFUSED`, `timeout`, … */
+export function describeFetchError(err: unknown): string {
+    const e = err as any;
+    return String(e?.cause?.code || e?.cause?.message || e?.message || 'unknown error');
+}
+
+/** Shared authenticated fetch for every service: see AuthService.authFetch. */
+export function authFetch(path: string, init?: RequestInit): Promise<Response> {
+    return AuthService.getInstance().authFetch(path, init);
 }

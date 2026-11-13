@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { AuthService } from './AuthService';
+import { AuthService, authFetch } from './AuthService';
 
 export interface Project {
     id: string;
@@ -56,35 +56,12 @@ export class ProjectService {
     }
 
     private async _syncFolder(name: string, path: string): Promise<void> {
-        const auth = AuthService.getInstance();
-        const token = (auth as any)._token as string | null;
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        return new Promise((resolve, reject) => {
-            const http = require('http');
-            const body = JSON.stringify({ name, path });
-            const req = http.request(
-                {
-                    hostname: 'localhost', port: 3000,
-                    path: '/api/projects/sync', method: 'POST',
-                    headers: { ...headers, 'Content-Length': Buffer.byteLength(body) }
-                },
-                (res: any) => {
-                    let data = '';
-                    res.on('data', (c: any) => data += c);
-                    res.on('end', () => {
-                        if (res.statusCode >= 200 && res.statusCode < 300) resolve();
-                        else reject(new Error(`HTTP ${res.statusCode}`));
-                    });
-                }
-            );
-            req.on('error', reject);
-            req.write(body);
-            req.end();
+        const res = await authFetch('/api/projects/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ name, path }),
         });
+        if (res.status >= 200 && res.status < 300) return;
+        throw new Error(`HTTP ${res.status}`);
     }
 }

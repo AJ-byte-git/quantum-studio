@@ -1,4 +1,4 @@
-import { AuthService } from './AuthService';
+import { authFetch, BackendUnavailableError, NotAuthenticatedError } from './AuthService';
 
 // ─── Public Interfaces ────────────────────────────────────────────────────────
 
@@ -249,10 +249,6 @@ export class CircuitExtractorService {
         body: unknown,
         { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number }
     ): Promise<PostOutcome<T>> {
-        const token = (AuthService.getInstance() as any)._token as string | null;
-        if (!token) {
-            return { kind: 'error', error: 'Not authenticated. Please sign in first.', code: CLIENT_ERROR_CODES.notAuthenticated };
-        }
         if (signal?.aborted) {
             return { kind: 'cancelled' };
         }
@@ -261,12 +257,12 @@ export class CircuitExtractorService {
         const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
         try {
-            const res = await fetch(`${BACKEND_URL}${urlPath}`, {
+            // authFetch refreshes an expiring token and retries once after a 401/403.
+            const res = await authFetch(urlPath, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
-                    'Authorization': `Bearer ${token}`,
                 },
                 body: JSON.stringify(body),
                 signal: combined,
@@ -280,8 +276,8 @@ export class CircuitExtractorService {
                 parsed = undefined;
             }
 
-            // Missing or expired token (spec §12.2): keycloak-connect answers 403
-            // with a plain-text "Access denied"; treat 401 and 403 as signed out.
+            // Still rejected after authFetch's refresh and retry (spec §12.2): keycloak-connect
+            // answers 403 with a plain-text "Access denied"; treat 401 and 403 as signed out.
             if (res.status === 401 || res.status === 403) {
                 return {
                     kind: 'error',
@@ -308,6 +304,14 @@ export class CircuitExtractorService {
             // The caller's signal takes precedence: a user cancel is not an error.
             if (signal?.aborted) {
                 return { kind: 'cancelled' };
+            }
+            // Signed out (also: the session really expired during this call; the user was told once).
+            if (err instanceof NotAuthenticatedError) {
+                return { kind: 'error', error: 'Not authenticated. Please sign in first.', code: CLIENT_ERROR_CODES.notAuthenticated };
+            }
+            // A token refresh couldn't reach the backend: the user is still signed in.
+            if (err instanceof BackendUnavailableError) {
+                return { kind: 'error', error: err.message, code: CLIENT_ERROR_CODES.backendUnavailable };
             }
             if (timeoutSignal.aborted) {
                 return {
