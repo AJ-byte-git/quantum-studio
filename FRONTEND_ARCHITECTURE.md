@@ -286,7 +286,7 @@ export class CircuitExtractorService {
 }
 ```
 
-- Transport is a private `postJson()` over global `fetch` to `http://localhost:3000` (module constant), with `Authorization: Bearer <token>` from `AuthService`.
+- Transport is a private `postJson()` over `authFetch()` (the shared authenticated fetch, see AuthService) to `http://localhost:3000`; it never builds an `Authorization` header itself.
 - Signals are combined with `AbortSignal.any([signal, AbortSignal.timeout(ms)])`. A caller abort returns `{ cancelled: true }`; a timeout returns `CLIENT_TIMEOUT`. `postJson()` never throws.
 - `CircuitMetadata` carries the spec §12.3 fields: `name, qasm, textDraw, num_qubits, num_gates, framework, depth, tCount, twoQubitGates, numClbits, unusedQubits, hasMeasurements, ops`, plus (V2, optional) `lines: ({ line, callLines } | null)[]` parallel to `qc.data` and `drawingMap: { index, spans: { row, colStart, colEnd }[] }[] | null` (rows/columns of `textDraw`, code points, end-exclusive; see `BACKEND_ARCHITECTURE.md`).
 
@@ -295,9 +295,9 @@ export class CircuitExtractorService {
 | Source | Codes |
 |--------|-------|
 | Backend envelope `{ status, error, code }` | `VALIDATION_ERROR`, `CIRCUIT_NOT_FOUND`, `PAYLOAD_TOO_LARGE`, `EXECUTION_ERROR`, `EXECUTION_TIMEOUT`, `UNSUPPORTED_CIRCUIT`, `LIMIT_EXCEEDED`, `NO_CIRCUITS`, `RATE_LIMITED`, `RUNNER_UNAVAILABLE`, `RUNNER_BUSY` (503, transient, see Error Handling), `INTERNAL_ERROR`, `RUNNER_TIMEOUT` |
-| Client-side | `NOT_AUTHENTICATED` (no token, or HTTP **401 or 403**: keycloak-connect answers a missing or expired token with a plain-text 403 "Access denied"), `BACKEND_UNAVAILABLE`, `CLIENT_TIMEOUT`, `INVALID_RESPONSE`, `HTTP_ERROR`; the provider adds `FILE_CHANGED` |
+| Client-side | `NOT_AUTHENTICATED` (signed out, the session really expired, or HTTP **401 or 403** that survived `authFetch`'s refresh and retry: keycloak-connect answers a missing or expired token with a plain-text 403 "Access denied"), `BACKEND_UNAVAILABLE` (also when a needed token refresh can't reach the backend: the user is still signed in), `CLIENT_TIMEOUT`, `INVALID_RESPONSE`, `HTTP_ERROR`; the provider adds `FILE_CHANGED` |
 
-A `NOT_AUTHENTICATED` error always carries the message "Your session has expired. Please sign in again."
+A `NOT_AUTHENTICATED` error from an HTTP 401/403 carries the message "Your session has expired. Please sign in again."; with no session it says "Not authenticated. Please sign in first." Since V2-AUTH an access token that merely ran out is refreshed silently, so this appears only when the user really is signed out.
 
 ### 2. **LiveCircuitController**
 
@@ -359,46 +359,55 @@ LiveCircuitController (shown extraction, latest failure) ──onDidSettle──
 - **Current-step decoration (D1)**: one `TextEditorDecorationType`, whole line, background `editor.stackFrameHighlightBackground` (the debugger's current-statement colour), an outline in `contrastActiveBorder` (visible in High Contrast only) and an overview-ruler mark. Shown on every visible editor of the file, only while the document is exactly the inspected text. It never moves the cursor or the selection; when the line changes it calls `revealRange(…, InCenterIfOutsideViewport)`, which scrolls only if the line is out of view. Cleared on `inspectStep null` (leaving Step mode, another circuit, loading), when the active editor shows another file, when the document goes stale (back if an undo restores the text), when the webview is hidden or reloaded (`onWebviewReset`), on sign-out (`reset`) and on dispose.
 - `LiveCircuitController` gained `isInFlight(uri)`; `CircuitExtractorService.analyze()` accepts `'inspect'` (`CircuitOp`) and returns `parameters` for `UNBOUND_PARAMETERS`; `InspectStep` / `InspectResult` type the response.
 
-### 3. **AuthService**
+### 3. **AuthService** and **TokenManager**
 
-**File**: `frontend/src/services/AuthService.ts`
-**Purpose**: Sign the user in through the backend, which talks to Keycloak
+**Files**: `frontend/src/services/AuthService.ts`, `TokenManager.ts`, `LoginCallbackServer.ts`
+**Purpose**: Sign the user in through the backend (which talks to Keycloak) and keep the session alive
 
 **Interface** (singleton, `AuthService.getInstance()`):
 
 ```typescript
 class AuthService {
-  initialize(context): Promise<AuthUser | null>   // restore a stored token, validate it via /api/auth/me
-  login(): Promise<void>                          // browser sign-in flow below
-  logout(): Promise<void>                         // opens /api/auth/logout, clears the token
-  getStatus(): Promise<AuthUser | null>           // validates the current token against the backend
+  initialize(context): Promise<AuthUser | null>   // load stored tokens, fetch the profile via /api/auth/me
+  login(): Promise<void>                          // browser sign-in flow below (one at a time)
+  logout(): Promise<void>                         // POST /api/auth/logout (best effort), clears the tokens; no browser tab
+  getStatus(): Promise<AuthUser | null>           // validates the session; a backend outage keeps the cached user
   get currentUser(): AuthUser | null              // cached, no network call
-  authenticatedGet(path): Promise<unknown>        // GET with the Bearer token
+  authFetch(path, init?): Promise<Response>       // Bearer + refresh + one retry (below)
+  authenticatedGet(path): Promise<unknown>        // GET through authFetch, parsed JSON; throws HttpStatusError
   readonly onAuthChanged: Event<AuthUser | null>
 }
+export function authFetch(path, init?)            // shortcut every service uses
 ```
 
-**Flow**:
+**Sign-in flow** (V2-AUTH; the token never appears in a URL):
 
 ```
 User clicks Sign in
     ↓
-AuthService.login(): start a local HTTP server on a free port (localhost)
+startCallbackServer(): a local server on 127.0.0.1:<random port>, path /callback/<random secret>
+(any other path or method → 404 and ignored; a `nonce` must match; gives up after 2 minutes)
     ↓
-Open  http://localhost:3000/api/auth/login?redirect=http://localhost:<port>/callback
+Open  http://localhost:3000/api/auth/login?redirect=<that URL>&nonce=<n>
     ↓
-Backend redirects the browser to Keycloak; the user signs in
+Backend redirects to Keycloak (offline_access + PKCE); the user signs in
     ↓
-Keycloak redirects to the backend, /api/auth/callback (exchanges the code for tokens)
+Backend callback exchanges the code and sends the browser to <that URL>?code=<one-time code>&nonce=<n>
     ↓
-Backend sends the browser to http://localhost:<port>/callback?token=<jwt>
+Local server hands the code over and closes
     ↓
-Local server captures the token and closes (gives up after 2 minutes)
+POST /api/auth/exchange { code }  →  { accessToken, refreshToken, expiresIn }
     ↓
-Token stored in SecretStorage; /api/auth/me fetches the profile; onAuthChanged fires
+TokenManager stores them in SecretStorage; /api/auth/me fetches the profile; onAuthChanged fires
 ```
 
-**Token storage**: VS Code `SecretStorage`, key `quantum-studio.access_token`. The token is sent only as `Authorization: Bearer <jwt>` to `http://localhost:3000`.
+**TokenManager** is the single owner of the tokens:
+
+- **Storage**: SecretStorage key `quantum-studio.tokens` (one JSON value: access token, refresh token, the access token's expiry read from its `exp` claim). Nothing is sent to the webview or logged. An old `quantum-studio.access_token` secret (access token only) is read for the upgrade path: it works until it expires or is rejected, then the user is signed out with the one notification and the old secret is deleted.
+- **`getAccessToken()`**: refreshes first if the token expires within 60 s. **Single-flight**: any number of concurrent callers (and the reactive path) share one `POST /api/auth/refresh`. If Keycloak returns a new refresh token (rotation), it is stored. If the refresh can't reach the backend but the token is still valid, the old token is used.
+- **`authFetch(path, init)`**: the one authenticated fetch. Every service that talks to the backend (`AIService`, `ApiKeyService`, `CircuitExtractorService`, `PracticeService`, `ProgressService`, `ProjectService`, and `AuthService.authenticatedGet`, which `ChallengeService` uses) goes through it, keeping its own timeouts, abort signals and error mapping. A 401/403 triggers **one** refresh and **one** retry of that request, never a loop. (A 403 within 10 s of the token being issued is returned as is: it is not about expiry.)
+- **Refresh outcomes**: success → carry on. `REFRESH_EXPIRED` (idle for 30 days, signed out elsewhere, revoked) → **signed out**: tokens cleared, `onAuthChanged(null)` (the webview shows the lock overlay) and **one** notification "Your Quantum Studio sign-in has expired." with a **Sign in** button; later failing requests throw `NotAuthenticatedError` quietly, so notifications don't stack, until the next sign-in. `AUTH_UNAVAILABLE`, a network error or the backend being down → **not** signed out: `BackendUnavailableError` ("backend unavailable" in `CircuitExtractorService`), tokens kept, recovery on the next call.
+- **Several VS Code windows**: `SecretStorage.onDidChange` reloads the tokens, so a refresh, sign-in or sign-out in one window reaches the others (the other windows don't show the notification). Before refreshing, a window adopts tokens another window already refreshed; if Keycloak rejects a rotated refresh token that another window has already replaced, the new one is adopted instead of signing out. Storage reads and writes run one at a time so a reload can't undo a write.
 
 The backend must be configured with a Keycloak realm, a confidential client and a redirect URI of `http://localhost:3000/api/auth/callback` (see the backend README, "Keycloak setup").
 
@@ -625,7 +634,7 @@ state = {
 
 ## 🧪 Testing
 
-- Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks. `inspector.test.js` (V2 F1) tests the Step-mode state machine and the scrubber (`media/inspector-model.js`: requests, results, staleness, Refresh, superseded and cancelled requests, keys, gate clicks, the 12-qubit cap, sphere windows), then `circuit-views.js` + `inspector.js` together in the fake DOM (toggle, slider, the `.is-step` mark, gate click → step vs Live `revealLine`, the paused banner, errors as text, the mode kept in webview state). `inspector-controller.test.js` tests `InspectorController` (the inspected text, cache, STALE, Refresh sequencing, errors with `parameters`, cancel, `inspectStale`, and the decoration: whole line, no selection change, reveal, every way it is cleared). The 3D view itself needs a browser and is checked by hand (F5).
+- Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `auth.test.js` (V2-AUTH) tests `TokenManager` with a shared fake SecretStorage, a scripted backend `fetch` and a controllable clock (proactive refresh, single-flight, one reactive retry, `REFRESH_EXPIRED` → one notification, `AUTH_UNAVAILABLE` → still signed in, rotation, two windows, the old-secret upgrade) and the sign-in callback server over real loopback (wrong path, method or nonce ignored, timeout). `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks. `inspector.test.js` (V2 F1) tests the Step-mode state machine and the scrubber (`media/inspector-model.js`: requests, results, staleness, Refresh, superseded and cancelled requests, keys, gate clicks, the 12-qubit cap, sphere windows), then `circuit-views.js` + `inspector.js` together in the fake DOM (toggle, slider, the `.is-step` mark, gate click → step vs Live `revealLine`, the paused banner, errors as text, the mode kept in webview state). `inspector-controller.test.js` tests `InspectorController` (the inspected text, cache, STALE, Refresh sequencing, errors with `parameters`, cancel, `inspectStale`, and the decoration: whole line, no selection change, reveal, every way it is cleared). The 3D view itself needs a browser and is checked by hand (F5).
 - Compile: `npm run compile` (runs `node node_modules/typescript/bin/tsc -p ./`, which also works where `node_modules/.bin` files are not executable).
 - Lint is not configured yet: ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` fails. `npm run test` also fails because its `pretest` step runs lint. There are no VS Code integration tests yet (the stubbed unit tests above are all there is).
 - Manual verification: run the backend (backend README), press `F5`, and walk through the five tabs. The maintainers' checklist lives in `docs/handoff/UI_REBUILD.md` §10.3–§10.4 (not in this repository).
