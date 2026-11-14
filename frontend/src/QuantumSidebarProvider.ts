@@ -284,6 +284,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {
+        // Backend was unreachable: look again now that someone is looking.
+        if (AuthService.getInstance().backendUnavailable) this.refreshAuthStatus();
         this.updateDetection();
         this._runLiveNow();
         this._flushPendingShowSettings();
@@ -460,6 +462,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     this._view.webview.postMessage({
       type: 'authStatus',
       loggedIn: !!user,
+      // Tokens kept but the backend can't be reached: not signed out (the webview shows "backend unavailable").
+      backendUnavailable: !user && auth.backendUnavailable,
       name: user?.name ?? '',
       email: user?.email ?? '',
       preferredUsername: user?.preferredUsername ?? '',
@@ -865,6 +869,13 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     </div>
 
     <div class="content">
+        <div id="auth-unavailable" class="locked-overlay" style="display:none" role="status">
+            <div class="locked-icon">🔌</div>
+            <div class="locked-title">Backend unavailable</div>
+            <div class="locked-desc">Quantum Studio can't reach its backend. You are still signed in, and it will reconnect on its own.</div>
+            <button class="auth-btn btn-login" onclick="retryAuth()">Retry now</button>
+        </div>
+
         <div id="auth-lock" class="locked-overlay" style="display:none">
             <div class="locked-icon">🔒</div>
             <div class="locked-title">Sign-in Required</div>
@@ -1150,13 +1161,34 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
             document.getElementById('apikeys-section').style.display = 'none';
         }
 
+        function retryAuth() {
+            vscode.postMessage({ type: 'getAuthStatus' });
+        }
+
         function handleAuthStatus(msg) {
             const checkingEl = document.getElementById('auth-checking-state');
             const out = document.getElementById('auth-logged-out');
             const inn = document.getElementById('auth-logged-in');
             const apiSec = document.getElementById('apikeys-section');
             const lock = document.getElementById('auth-lock');
+            const unavailable = document.getElementById('auth-unavailable');
             checkingEl.style.display = 'none';
+
+            // Tokens are kept but the backend can't be reached: NOT signed out. Show a
+            // "backend unavailable" state instead of the sign-in lock; the extension
+            // re-checks by itself and sends a normal authStatus when the backend is back.
+            if (msg.backendUnavailable) {
+                lock.style.display = 'none';
+                unavailable.style.display = 'flex';
+                out.style.display = 'none';
+                inn.style.display = 'none';
+                apiSec.style.display = 'none';
+                checkingEl.style.display = 'flex';
+                checkingEl.querySelector('.auth-checking-text').textContent = 'Backend unavailable. Reconnecting…';
+                return;
+            }
+            unavailable.style.display = 'none';
+            checkingEl.querySelector('.auth-checking-text').textContent = 'Checking authentication…';
 
             // Only clear per-user state when the actual user identity changes
             // (login→logout or logout→login or different user).

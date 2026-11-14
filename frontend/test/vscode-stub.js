@@ -60,6 +60,12 @@ function createStub() {
             onDidChangeVisibleTextEditors: makeEvent(),
             activeTextEditor: undefined,
             visibleTextEditors: [],
+            state: { focused: true },
+            onDidChangeWindowState: makeEvent(),
+            messages: [],
+            showWarningMessage(message, ...items) { stub.window.messages.push({ level: 'warning', message }); return Promise.resolve(undefined); },
+            showInformationMessage(message) { stub.window.messages.push({ level: 'info', message }); return Promise.resolve(undefined); },
+            showErrorMessage(message) { stub.window.messages.push({ level: 'error', message }); return Promise.resolve(undefined); },
             createTextEditorDecorationType(options) {
                 const type = { options, disposed: false, dispose() { this.disposed = true; } };
                 decorationTypes.push(type);
