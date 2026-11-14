@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { AuthService } from './AuthService';
+import { AuthService, authFetch } from './AuthService';
 
 const BACKEND_URL = 'http://localhost:3000';
 
@@ -43,60 +43,25 @@ export class ApiKeyService {
      * @param model - Optional model name e.g. "gemini-2.0-flash"
      */
     public async addKey(provider: string, secretKey: string, label?: string, model?: string): Promise<ApiKey> {
-        const auth = AuthService.getInstance();
-        const token = (auth as any)._token as string | null;
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        return new Promise((resolve, reject) => {
-            const http = require('http');
-            const body = JSON.stringify({ provider, secret_key: secretKey, label, model });
-            const req = http.request(
-                {
-                    hostname: 'localhost', port: 3000,
-                    path: '/api/api-keys', method: 'POST', headers: { ...headers, 'Content-Length': Buffer.byteLength(body) }
-                },
-                (res: any) => {
-                    let data = '';
-                    res.on('data', (c: any) => data += c);
-                    res.on('end', () => {
-                        if (res.statusCode >= 200 && res.statusCode < 300) {
-                            try { resolve(JSON.parse(data)); } catch { reject(new Error('Invalid JSON')); }
-                        } else { reject(new Error(`HTTP ${res.statusCode}: ${data}`)); }
-                    });
-                }
-            );
-            req.on('error', reject);
-            req.write(body);
-            req.end();
+        const res = await authFetch('/api/api-keys', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ provider, secret_key: secretKey, label, model }),
         });
+        const data = await res.text();
+        if (res.status >= 200 && res.status < 300) {
+            try { return JSON.parse(data); } catch { throw new Error('Invalid JSON'); }
+        }
+        throw new Error(`HTTP ${res.status}: ${data}`);
     }
 
     /** Remove an API key by ID. */
     public async deleteKey(id: string): Promise<void> {
-        const auth = AuthService.getInstance();
-        const token = (auth as any)._token as string | null;
-        const headers: Record<string, string> = { 'Accept': 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        return new Promise((resolve, reject) => {
-            const http = require('http');
-            const req = http.request(
-                { hostname: 'localhost', port: 3000, path: `/api/api-keys/${id}`, method: 'DELETE', headers },
-                (res: any) => {
-                    let data = '';
-                    res.on('data', (c: any) => data += c);
-                    res.on('end', () => {
-                        if (res.statusCode >= 200 && res.statusCode < 300) { resolve(); }
-                        else { reject(new Error(`HTTP ${res.statusCode}: ${data}`)); }
-                    });
-                }
-            );
-            req.on('error', reject);
-            req.end();
+        const res = await authFetch(`/api/api-keys/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            headers: { 'Accept': 'application/json' },
         });
+        if (res.status >= 200 && res.status < 300) return;
+        throw new Error(`HTTP ${res.status}: ${await res.text()}`);
     }
 }

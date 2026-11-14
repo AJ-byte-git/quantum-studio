@@ -1,4 +1,4 @@
-import { AuthService } from './AuthService';
+import { AuthService, authFetch } from './AuthService';
 
 export interface PracticeAttempt {
     exercise_id: string;
@@ -42,40 +42,18 @@ export class PracticeService {
         const auth = AuthService.getInstance();
         if (!auth.currentUser) return;
 
-        const token = (auth as any)._token as string | null;
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        return new Promise((resolve, reject) => {
-            const http = require('http');
-            const body = JSON.stringify({
+        const res = await authFetch('/api/practice', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({
                 exercise_id: exerciseId,
                 domain_id: domainId,
                 passed,
                 // Only include context_snapshot if provided — avoids sending empty strings
                 ...(contextSnapshot ? { context_snapshot: contextSnapshot } : {}),
-            });
-            const req = http.request(
-                {
-                    hostname: 'localhost', port: 3000,
-                    path: '/api/practice', method: 'POST',
-                    headers: { ...headers, 'Content-Length': Buffer.byteLength(body) }
-                },
-                (res: any) => {
-                    let data = '';
-                    res.on('data', (c: any) => data += c);
-                    res.on('end', () => {
-                        if (res.statusCode >= 200 && res.statusCode < 300) { resolve(); }
-                        else { reject(new Error(`HTTP ${res.statusCode}: ${data}`)); }
-                    });
-                }
-            );
-            req.on('error', reject);
-            req.write(body);
-            req.end();
+            }),
         });
+        if (res.status >= 200 && res.status < 300) return;
+        throw new Error(`HTTP ${res.status}: ${await res.text()}`);
     }
 }

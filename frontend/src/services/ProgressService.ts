@@ -1,4 +1,4 @@
-import { AuthService } from './AuthService';
+import { AuthService, authFetch } from './AuthService';
 
 export interface StruggleMetric {
     concept_id: string;
@@ -55,31 +55,16 @@ export class ProgressService {
         const auth = AuthService.getInstance();
         if (!auth.currentUser) return;
 
-        const token = (auth as any)._token as string | null;
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        return new Promise((resolve) => {
-            const http = require('http');
-            const body = JSON.stringify({ lesson_id: lessonId, domain_id: domainId });
-            const req = http.request(
-                {
-                    hostname: 'localhost', port: 3000,
-                    path: '/api/progress/learn', method: 'POST',
-                    headers: { ...headers, 'Content-Length': Buffer.byteLength(body) }
-                },
-                (res: any) => {
-                    res.on('data', () => { }); // drain
-                    res.on('end', () => resolve());
-                }
-            );
-            req.on('error', () => resolve()); // never reject — local state is fallback
-            req.write(body);
-            req.end();
-        });
+        try {
+            const res = await authFetch('/api/progress/learn', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ lesson_id: lessonId, domain_id: domainId }),
+            });
+            await res.arrayBuffer(); // drain
+        } catch {
+            // never reject — local state is fallback
+        }
     }
 
     /** Reorder a list of concept IDs based on the user's adaptive path (weak areas first). */
@@ -87,42 +72,19 @@ export class ProgressService {
         const auth = AuthService.getInstance();
         if (!auth.currentUser) return conceptIds;
 
-        const token = (auth as any)._token as string | null;
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        return new Promise((resolve) => {
-            const http = require('http');
-            const body = JSON.stringify({ conceptIds });
-            const req = http.request(
-                {
-                    hostname: 'localhost', port: 3000,
-                    path: '/api/progress/adaptive-path', method: 'POST',
-                    headers: { ...headers, 'Content-Length': Buffer.byteLength(body) }
-                },
-                (res: any) => {
-                    let data = '';
-                    res.on('data', (c: any) => data += c);
-                    res.on('end', () => {
-                        try {
-                            if (res.statusCode >= 200 && res.statusCode < 300) {
-                                resolve(JSON.parse(data));
-                            } else {
-                                resolve(conceptIds);
-                            }
-                        } catch {
-                            resolve(conceptIds);
-                        }
-                    });
-                }
-            );
-            req.on('error', () => resolve(conceptIds));
-            req.write(body);
-            req.end();
-        });
+        try {
+            const res = await authFetch('/api/progress/adaptive-path', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify({ conceptIds }),
+            });
+            if (res.status >= 200 && res.status < 300) {
+                return JSON.parse(await res.text());
+            }
+        } catch {
+            // fall through: keep the caller's order
+        }
+        return conceptIds;
     }
 }
 

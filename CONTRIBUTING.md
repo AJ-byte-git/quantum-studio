@@ -201,20 +201,17 @@ For new backend endpoints:
 
 **Step 1**: Create service in `frontend/src/services/`
 
-Protected endpoints need the user's Keycloak token, which `AuthService` keeps in SecretStorage. The backend answers a missing or expired token with a plain-text **403**, so treat 401 and 403 alike (`CircuitExtractorService` maps both to `NOT_AUTHENTICATED`).
+Protected endpoints need the user's Keycloak token, which `TokenManager` keeps in SecretStorage. Don't read it or build an `Authorization` header yourself: call `authFetch(path, init)` from `AuthService.ts`, which adds the header, refreshes an expiring token and retries once after a 401/403. It throws `NotAuthenticatedError` when the user is signed out and `BackendUnavailableError` when a refresh can't reach the backend; a response that is still 401/403 after the retry means "signed out" (`CircuitExtractorService` maps it to `NOT_AUTHENTICATED`).
 
 ```typescript
-// Currently a hardcoded constant in each service (there is no setting yet).
-const BACKEND_URL = 'http://localhost:3000';
+// authFetch targets the backend (currently the hardcoded http://localhost:3000, there is no setting yet).
+import { authFetch } from './AuthService';
 
 export class MyBackendService {
-  async fetchData(token: string): Promise<any> {
-    const response = await fetch(`${BACKEND_URL}/api/my-endpoint`, {
+  async fetchData(): Promise<any> {
+    const response = await authFetch('/api/my-endpoint', {
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
+      headers: { 'Content-Type': 'application/json' },
     });
 
     if (!response.ok) {

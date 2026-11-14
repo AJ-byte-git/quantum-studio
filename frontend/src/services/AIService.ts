@@ -1,4 +1,4 @@
-import { AuthService } from './AuthService';
+import { authFetch, BackendUnavailableError, NotAuthenticatedError } from './AuthService';
 import * as errorRef from './errorReference.json';
 
 /**
@@ -43,66 +43,43 @@ export class AIService {
         isSocratic: boolean,
         apiKeyId?: string
     ): Promise<{ reply: string; switchedToKey?: string }> {
-        const auth = AuthService.getInstance();
-        const token = (auth as any)._token as string | null;
-        if (!token) throw new Error('Not authenticated');
-
-        const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'Authorization': `Bearer ${token}`,
-        };
-
         const bodyObj: any = { message, code, isSocratic };
         if (apiKeyId) bodyObj.apiKeyId = apiKeyId;
-        const body = JSON.stringify(bodyObj);
 
-        return new Promise<{ reply: string; switchedToKey?: string }>((resolve, reject) => {
-            const http = require('http');
-            const req = http.request(
-                {
-                    hostname: 'localhost', port: 3000,
-                    path: '/api/ai/chat', method: 'POST',
-                    headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
-                },
-                (res: any) => {
-                    let data = '';
-                    res.on('data', (c: any) => data += c);
-                    res.on('end', () => {
-                        if (res.statusCode >= 200 && res.statusCode < 300) {
-                            try {
-                                const parsed = JSON.parse(data);
-                                if (typeof parsed.reply === 'string') {
-                                    resolve({
-                                        reply: parsed.reply,
-                                        switchedToKey: parsed.switchedToKey,
-                                    });
-                                } else {
-                                    reject(new Error('AI response missing reply field'));
-                                }
-                            } catch {
-                                reject(new Error('AI response was not valid JSON'));
-                            }
-                        } else {
-                            // Try to parse `error` field for server-side message first.
-                            let serverMsg = '';
-                            try {
-                                const parsed = JSON.parse(data);
-                                serverMsg = parsed.error || parsed.message || '';
-                            } catch { /* ignore */ }
+        let res: Response;
+        try {
+            res = await authFetch('/api/ai/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                body: JSON.stringify(bodyObj),
+            });
+        } catch (err: any) {
+            if (err instanceof NotAuthenticatedError) throw new Error('Not authenticated');
+            if (err instanceof BackendUnavailableError) throw new Error(err.message);
+            throw new Error(err?.message || 'Network error');
+        }
 
-                            // Use server message if rich (>30 chars), else look up error reference
-                            const msg = serverMsg.length > 30
-                                ? serverMsg
-                                : resolveErrorDescription(res.statusCode);
-                            reject(new Error(msg));
-                        }
-                    });
+        const data = await res.text();
+        if (res.status >= 200 && res.status < 300) {
+            try {
+                const parsed = JSON.parse(data);
+                if (typeof parsed.reply === 'string') {
+                    return { reply: parsed.reply, switchedToKey: parsed.switchedToKey };
                 }
-            );
-            req.on('error', (err: any) => reject(new Error(err.message || 'Network error')));
-            req.write(body);
-            req.end();
-        });
+            } catch {
+                throw new Error('AI response was not valid JSON');
+            }
+            throw new Error('AI response missing reply field');
+        }
+
+        // Try to parse `error` field for server-side message first.
+        let serverMsg = '';
+        try {
+            const parsed = JSON.parse(data);
+            serverMsg = parsed.error || parsed.message || '';
+        } catch { /* ignore */ }
+
+        // Use server message if rich (>30 chars), else look up error reference
+        throw new Error(serverMsg.length > 30 ? serverMsg : resolveErrorDescription(res.status));
     }
 }
