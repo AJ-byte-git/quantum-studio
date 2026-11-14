@@ -209,6 +209,11 @@ export async function activate(context: vscode.ExtensionContext) {
 		})
 	);
 
+	// Backend unreachable while tokens are kept (or back again): show/hide "backend unavailable"
+	context.subscriptions.push(
+		authService.onAvailabilityChanged(() => provider.refreshAuthStatus())
+	);
+
 	// Re-sync when workspace folders change (folder opened/closed)
 	context.subscriptions.push(
 		vscode.workspace.onDidChangeWorkspaceFolders(() => {
