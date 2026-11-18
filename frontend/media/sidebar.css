@@ -32,6 +32,10 @@
     --badge-fg: var(--vscode-badge-foreground);
     --chart-primary: var(--vscode-charts-blue);
     --chart-muted: color-mix(in srgb, var(--vscode-charts-foreground) 35%, transparent);
+    /* V2 F4: the sweep chart. Grid lines are fainter than --chart-muted; the marker (the slider's
+       current value) must stand out from the line. */
+    --chart-grid: color-mix(in srgb, var(--vscode-charts-foreground) 18%, transparent);
+    --chart-marker: var(--vscode-charts-orange);
     /* Not in the §11.1 table: drop shadows (formerly hardcoded black tints). */
     --shadow: var(--vscode-widget-shadow, transparent);
     /* V2 F2: Canvas gates produced by the cursor line. High Contrast themes have
@@ -845,3 +849,52 @@ button { font-family: inherit; }
 .opt-label { color: var(--desc); min-width: 4em; }
 .opt-values { font-weight: 700; color: var(--accent); }
 .opt-delta { color: var(--desc); }
+
+/* ── V2 F4: parameter strip, Observable card, sweep chart ──────────────── */
+.analyze-params { margin-bottom: 12px; }
+.param-slot { margin-bottom: 10px; }
+
+.param-strip { border: 1px solid var(--border); border-radius: 6px; background: var(--card-bg); padding: 8px 10px; min-width: 0; }
+.param-title { display: flex; align-items: center; gap: 6px; font-size: 0.85em; font-weight: 600; margin-bottom: 6px; }
+.param-count { font-size: 0.85em; font-weight: 400; padding: 0 6px; border-radius: 8px; background: var(--badge-bg); color: var(--badge-fg); }
+.param-note { margin: 0 0 6px; }
+.param-row { margin-bottom: 8px; min-width: 0; }
+.param-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.param-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85em; font-family: var(--vscode-editor-font-family, monospace); }
+.param-number { flex: 0 0 6.5em; width: 6.5em; padding: 2px 6px; font-variant-numeric: tabular-nums; text-align: right; }
+.param-number[aria-invalid="true"] { border-color: var(--error); }
+.param-slider { display: block; width: 100%; margin: 4px 0 0; }
+.param-range-toggle { font-size: 0.8em; font-weight: 400; flex-shrink: 0; }
+.param-range-toggle[aria-expanded="true"] { text-decoration: underline; }
+.param-range { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 0.8em; }
+.param-bound-label { display: inline-flex; align-items: center; gap: 4px; color: var(--desc); min-width: 0; }
+.param-bound { width: 5.5em; padding: 2px 6px; text-align: right; font-variant-numeric: tabular-nums; }
+.param-range .link-btn { font-weight: 400; font-size: 1em; }
+.param-range-error { flex-basis: 100%; color: var(--warning); line-height: 1.4; }
+.param-show-all { font-size: 0.8em; font-weight: 400; }
+.param-strip input:disabled,
+.param-strip button:disabled { opacity: 0.5; cursor: default; }
+
+.param-changed { display: flex; align-items: center; gap: 4px; color: var(--warning); margin: 0 0 8px; }
+.param-changed::before { content: "\2022"; }
+
+.obs-hint { margin-top: 0; }
+.obs-value { font-size: 1.05em; margin-top: 4px; }
+.analyze-subtitle { margin: 14px 0 8px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 0.9em; font-weight: 600; }
+.sweep-range { display: flex; flex-direction: column; gap: 8px; }
+.sweep-body[hidden] { display: none; }
+
+.sweep-chart { min-width: 0; }
+.sweep-svg { display: block; max-width: 100%; height: auto; overflow: visible; outline-offset: 2px; }
+.sweep-grid { stroke: var(--chart-grid); stroke-width: 1; }
+.sweep-axis,
+.sweep-tick-mark { stroke: var(--desc); stroke-width: 1; }
+.sweep-tick { fill: var(--desc); font-size: 10px; font-family: var(--vscode-font-family); font-variant-numeric: tabular-nums; }
+.sweep-line { fill: none; stroke: var(--chart-primary); stroke-width: 1.5; stroke-linejoin: round; }
+.sweep-point { fill: var(--chart-primary); stroke: none; }
+.sweep-point.is-active { fill: var(--card-bg); stroke: var(--chart-primary); stroke-width: 2; }
+.sweep-marker { stroke: var(--chart-marker); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.sweep-tip-box { fill: var(--card-bg); stroke: var(--border); stroke-width: 1; }
+.sweep-tip-text { fill: var(--fg); font-size: 10px; font-family: var(--vscode-editor-font-family, monospace); }
+.sweep-readout { font-size: 0.8em; min-height: 1.4em; margin-top: 4px; font-variant-numeric: tabular-nums; font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
+.sweep-summary { margin-top: 4px; }
