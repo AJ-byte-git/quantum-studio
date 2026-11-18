@@ -58,12 +58,16 @@ The sidebar has five tabs: **Monitor**, **Canvas**, **Analyze**, **Chat** and **
 - **Gate ↔ line linking**: put the cursor on a line and its gates light up in the drawing (also for lines inside `if`/`for`/`while` blocks); click a gate to jump to the line that made it. A thin bar marks the lines that produce gates (setting `quantumStudio.canvas.lineHints`)
 - **Step mode (State Inspector)**: switch Canvas from `Live` to `Step` and play the circuit one instruction at a time: the current gate is marked in the drawing and its line in the editor, with the top amplitudes and a 3D Bloch sphere per qubit (drag to rotate, up to 8 at a time; circuits up to 12 qubits, stopping before the first measurement, reset or classical control). The spheres use [Three.js](https://threejs.org) (MIT), pinned in `package.json` and bundled with the extension, with no network access
 
+### Parameters
+- **Parameter strip**: circuits with symbolic parameters (`Parameter`, `ParameterVector`) get a slider and number box per parameter (default range −π…π, editable), at the top of Analyze and above the scrubber in Step mode; values and ranges are remembered per file across restarts. Step mode and the Observable value follow the sliders after a short pause; the other cards say "Parameters changed. Run again"
+
 ### Analyze
-Four cards that run on the selected circuit:
+Five cards that run on the selected circuit:
 - **Simulation**: measurement histogram for a chosen number of shots
 - **Statevector**: the circuit's amplitudes
 - **Noise**: simulate under a noise model of your choice and strength, compared with the ideal result
 - **Optimize**: transpile at optimization level 0–3 and see what changed
+- **Observable**: the exact expectation value ⟨O⟩ of a Pauli observable (`ZZ`, `0.5*XX + 0.5*ZI`, or `Z0 Z1`), and a sweep chart of ⟨O⟩ against one parameter
 
 Long runs show a **Cancel** link.
 
@@ -97,7 +101,9 @@ Docker container. Circuit simulation is not sent to a quantum computer or a clou
 - While you type, the Canvas and Monitor tabs re-run your circuit after each pause,
   which adds a light but continuous load.
 - Canvas **Step mode** runs one analysis when you enter it or press Refresh (well under a
-  second, even at its 12-qubit cap); scrubbing through the steps runs nothing.
+  second, even at its 12-qubit cap); scrubbing through the steps runs nothing. On a circuit
+  with parameters, moving a slider re-runs it (and the Observable value, once computed) after
+  a 300 ms pause; nothing else re-runs by itself.
 - On laptops, expect fan noise and faster battery drain during heavy runs.
 
 **Monitor it:** `docker stats qiskit-runner`, or your system monitor.
@@ -148,7 +154,10 @@ quantum-studio/ (VS Code Extension - TypeScript)
 │   │   ├── sidebar.css                 # All sidebar styles (theme tokens)
 │   │   ├── tabs.js                     # Tab bar, Settings panel
 │   │   ├── circuit-views.js            # Circuit store, Monitor, Canvas
-│   │   ├── analyze.js                  # Analyze tab (4 cards)
+│   │   ├── analyze.js                  # Analyze tab (5 cards)
+│   │   ├── param-strip.js              # Parameter strip (+ params-model.js)
+│   │   ├── observable-parser.js        # Observable syntax check
+│   │   ├── sweep-chart.js              # Sweep chart (SVG)
 │   │   ├── inspector.js                # Canvas Step mode (+ inspector-model.js)
 │   │   ├── bloch-view.js               # 3D Bloch spheres (Three.js)
 │   │   └── ...other assets
@@ -319,6 +328,10 @@ quantum-studio/
 │       ├── tabs.js
 │       ├── circuit-views.js
 │       ├── analyze.js
+│       ├── params-model.js
+│       ├── param-strip.js
+│       ├── observable-parser.js
+│       ├── sweep-chart.js
 │       ├── inspector-model.js
 │       ├── inspector.js
 │       └── bloch-view.js

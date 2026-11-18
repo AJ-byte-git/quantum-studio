@@ -211,4 +211,21 @@ test('decoration: never before an inspection of that text; cleared on webview re
     assert.strictEqual(t.decoration.disposed, true);
 });
 
+test('parameter values (V2-F4): sent to /inspect after checks; the cache is keyed by them, so a slider move is never answered with another point', async () => {
+    const t = setup();
+    await t.controller.run({ requestId: 'a', uri: URI, circuit: 'qc', parameterValues: { 'θ': 0.5, bad: NaN, text: 'x', big: Infinity } });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(t.extractor.calls[0].payload.parameterValues)), { 'θ': 0.5 }, 'only finite numbers go to the backend');
+    await t.controller.run({ requestId: 'b', uri: URI, circuit: 'qc', parameterValues: { 'θ': 0.5 } });
+    assert.strictEqual(t.extractor.calls.length, 1, 'the same values come from the cache');
+    assert.strictEqual(results(t.posted)[1].cached, true);
+    await t.controller.run({ requestId: 'c', uri: URI, circuit: 'qc', parameterValues: { 'θ': 0.75 } });
+    assert.strictEqual(t.extractor.calls.length, 2, 'other values are a new request');
+    assert.strictEqual(t.extractor.calls[1].payload.parameterValues['θ'], 0.75);
+    assert.strictEqual(results(t.posted)[2].cached, false);
+    await t.controller.run({ requestId: 'd', uri: URI, circuit: 'qc' });
+    assert.strictEqual(t.extractor.calls.length, 3, 'no values is yet another key');
+    assert.ok(!('parameterValues' in t.extractor.calls[2].payload), 'and none are sent');
+    t.controller.dispose();
+});
+
 module.exports = tests;
