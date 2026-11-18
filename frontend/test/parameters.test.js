@@ -241,13 +241,16 @@ test('pruning: a parameter that disappears from the code is dropped and storage 
     assert.deepStrictEqual(store.values(URI, 'qc'), { a: 1 });
 });
 
-test('pruning: a circuit that is gone, and a circuit that lost all parameters, are dropped', () => {
+test('pruning: a circuit that vanishes from the file keeps its values (code commented out for a while); one that is present but lost all its parameters is dropped', () => {
     const { store, events } = newStore();
-    store.load({ [URI]: { old: { a: { value: 1, min: -PI, max: PI } }, qc: { b: { value: 1, min: -PI, max: PI } } } });
-    store.syncFile(URI, [circuit('qc')]);   // `old` is no longer in the file; qc has no parameters now
-    assert.deepStrictEqual(events.persist.pop(), { uri: URI, data: null });
+    const kept = { value: 1, min: -PI, max: PI };
+    store.load({ [URI]: { old: { a: kept }, qc: { b: kept } } });
+    store.syncFile(URI, [circuit('qc')]);   // `old` is not in the file now; qc is, with no parameters
+    assert.deepStrictEqual(plain(events.persist.pop()), { uri: URI, data: { old: { a: kept } } }, 'only qc was dropped');
     assert.deepStrictEqual(store.entries(URI, 'qc'), []);
-    assert.strictEqual(store.serializeFile(URI), null);
+    // the circuit comes back: its value is still there
+    store.syncFile(URI, [circuit('old', 'a')]);
+    assert.deepStrictEqual(plain(store.entries(URI, 'old')[0]), { name: 'a', value: 1, min: -PI, max: PI });
 });
 
 test('pruning: a circuit whose extraction has no `parameters` list (older runner) keeps its stored values', () => {
@@ -284,7 +287,7 @@ test('ParameterStorage: saves and returns a file\'s data; null removes it', asyn
     assert.strictEqual(mem.data.has(Storage.PARAMETERS_KEY), false, 'nothing left → the key is cleared');
 });
 
-test('ParameterStorage: unusable data from the webview is dropped, values clamped, sizes bounded', async () => {
+test('ParameterStorage: unusable data from the webview is dropped, values clamped', async () => {
     assert.deepStrictEqual(Storage.sanitizeFile({ qc: { ok: { value: 9, min: 0, max: 1 }, bad: { value: NaN, min: 0, max: 1 }, flat: { value: 0, min: 1, max: 1 } }, x: 5 }),
         { qc: { ok: { value: 1, min: 0, max: 1 } } });
     assert.strictEqual(Storage.sanitizeFile('x'), null);
@@ -293,10 +296,39 @@ test('ParameterStorage: unusable data from the webview is dropped, values clampe
     await storage.save(42, { qc: { a: { value: 0, min: 0, max: 1 } } });
     await storage.save('', { qc: { a: { value: 0, min: 0, max: 1 } } });
     assert.deepStrictEqual(storage.all(), {});
-    for (let i = 0; i < Storage.MAX_FILES + 5; i++) await storage.save('file:///f' + i, { qc: { a: { value: 0, min: 0, max: 1 } } });
-    const uris = Object.keys(storage.all());
-    assert.strictEqual(uris.length, Storage.MAX_FILES);
-    assert.ok(!uris.includes('file:///f0') && uris.includes('file:///f' + (Storage.MAX_FILES + 4)), 'the oldest files go first');
+});
+
+test('ParameterStorage: at most 200 circuits per workspace, the least recently changed go first', async () => {
+    let clock = 1000;
+    const storage = new Storage.ParameterStorage(memento(), () => clock++);
+    const one = v => ({ qc: { a: { value: v, min: 0, max: 1000 } } });
+    assert.strictEqual(Storage.MAX_CIRCUITS, 200);
+    // 200 files with one circuit each
+    for (let i = 0; i < 200; i++) await storage.save('file:///f' + i, one(i));
+    assert.strictEqual(Object.keys(storage.all()).length, 200);
+    // f0 is the oldest; changing f1 makes it the newest, saving f2 unchanged does not
+    await storage.save('file:///f1', one(500));
+    await storage.save('file:///f2', one(2));
+    await storage.save('file:///new', one(7));      // 201st circuit: the oldest (f0) goes
+    let uris = Object.keys(storage.all());
+    assert.strictEqual(uris.length, 200);
+    assert.ok(!uris.includes('file:///f0') && uris.includes('file:///f1') && uris.includes('file:///new'));
+    await storage.save('file:///new2', one(8));     // next oldest: f2 (saved unchanged, so it kept its age), then f3 …
+    uris = Object.keys(storage.all());
+    assert.ok(!uris.includes('file:///f2') && uris.includes('file:///f3') && uris.includes('file:///f1'));
+    // several circuits in one file count one each; a file is dropped when its last circuit is
+    await storage.save('file:///new2', { c1: one(1).qc, c2: one(2).qc, c3: one(3).qc });
+    assert.strictEqual(Object.values(storage.all()).reduce((n, f) => n + Object.keys(f).length, 0), 200);
+    await storage.save('file:///new2', null);
+    assert.ok(!('file:///new2' in storage.all()));
+});
+
+test('ParameterStorage: a circuit that vanished from its file keeps its values until the cap pushes it out', async () => {
+    const storage = new Storage.ParameterStorage(memento(), () => 1);
+    const v = { qc: { a: { value: 1, min: 0, max: 2 } }, commented: { b: { value: 2, min: 0, max: 2 } } };
+    await storage.save(URI, v);
+    await storage.save(URI, v);   // the webview keeps sending the whole file, vanished circuit included
+    assert.deepStrictEqual(Object.keys(storage.all()[URI]), ['qc', 'commented']);
 });
 
 test('sanitizeParameterValues / parameterValuesKey', () => {

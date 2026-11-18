@@ -22,9 +22,11 @@
    `{ [circuit]: { [parameter]: { value, min, max } } }`.
 
    Pruning (D3): `syncFile(uri, circuits)` runs on every fresh extraction. A
-   parameter that is no longer in its circuit, and a circuit that is no longer
-   in the file, are dropped from the store and from storage. A circuit whose
-   extraction carries no `parameters` list (an older runner) is left alone.
+   parameter that is no longer in a circuit that IS in the file is dropped from
+   the store and from storage. A circuit that has vanished from the file keeps
+   its values (users comment code out for a while); the extension caps what it
+   stores (200 circuits per workspace, least recently changed first). A circuit
+   whose extraction carries no `parameters` list (an older runner) is left alone.
    ========================================================================= */
 
 (function (root) {
@@ -168,12 +170,6 @@
                 }
                 fileOrder[c.name] = names;
                 if (JSON.stringify(previous[c.name] || []) !== JSON.stringify(names)) restructured = true;
-            });
-
-            // A circuit that is no longer in the file.
-            const inFile = new Set(list.map(c => c.name));
-            Object.keys(fileData).forEach(name => {
-                if (!inFile.has(name)) { delete fileData[name]; dropped = true; }
             });
 
             if (Object.keys(fileData).length) this.data[uri] = fileData; else delete this.data[uri];

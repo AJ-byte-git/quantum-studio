@@ -6,7 +6,11 @@
  * The webview owns the logic (media/params-model.js decides what to prune
  * after each extraction); this class only stores what it is sent, after
  * checking it, and hands it back when the webview (re)loads. The webview is
- * not trusted blindly: every entry is validated and the total is bounded.
+ * not trusted blindly: every entry is validated and the total is bounded:
+ * at most MAX_CIRCUITS circuits per workspace. Each circuit remembers when
+ * its values last changed, and the least recently changed go first. A circuit
+ * that vanishes from its file keeps its values (the user may only have
+ * commented it out) until this cap pushes it out.
  */
 
 /** One parameter: its value and the slider's range (`min < max`, `value` inside). */
@@ -28,11 +32,18 @@ export interface MementoLike {
 /** The `workspaceState` key. Versioned so a future format can replace it. */
 export const PARAMETERS_KEY = 'quantumStudio.parameters.v1';
 
-/** Bounds: a file's circuits and parameters (the runner takes at most 1,000 values), and files kept. */
+/** Bounds: a file's circuits and parameters (the runner takes at most 1,000 values), and circuits kept per workspace. */
 export const MAX_CIRCUITS_PER_FILE = 100;
 export const MAX_PARAMETERS_PER_CIRCUIT = 1000;
 export const MAX_NAME_CHARS = 200;
-export const MAX_FILES = 200;
+export const MAX_CIRCUITS = 200;
+
+/** How a circuit is kept: its parameters and when they last changed (ms since the epoch; the LRU key). */
+interface StoredCircuit {
+    at: number;
+    params: Record<string, StoredParameter>;
+}
+type StoredWorkspace = Record<string, Record<string, StoredCircuit>>;
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isRecord = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -83,32 +94,68 @@ export function parameterValuesKey(values: Record<string, number> | undefined): 
 }
 
 export class ParameterStorage {
-    constructor(private readonly memento: MementoLike) { }
+    /** `now` can be injected so tests need no real clock. */
+    constructor(private readonly memento: MementoLike, private readonly now: () => number = Date.now) { }
 
-    /** Everything stored: `{ [file URI]: StoredFile }`. */
-    all(): Record<string, StoredFile> {
+    /** What is kept, made safe: `{ [file URI]: { [circuit]: StoredCircuit } }` (bad entries dropped). */
+    private read(): StoredWorkspace {
         const raw = this.memento.get<unknown>(PARAMETERS_KEY, {});
-        const out: Record<string, StoredFile> = {};
+        const out: StoredWorkspace = {};
         if (!isRecord(raw)) return out;
-        for (const uri of Object.keys(raw).slice(0, MAX_FILES)) {
-            const file = sanitizeFile(raw[uri]);
-            if (file) out[uri] = file;
+        for (const uri of Object.keys(raw)) {
+            const file = raw[uri];
+            if (!isRecord(file)) continue;
+            const circuits: Record<string, StoredCircuit> = {};
+            for (const circuit of Object.keys(file).slice(0, MAX_CIRCUITS_PER_FILE)) {
+                const entry = file[circuit];
+                if (!isRecord(entry) || !isRecord(entry.params) || !circuit || circuit.length > MAX_NAME_CHARS) continue;
+                const params = sanitizeFile({ [circuit]: entry.params })?.[circuit];
+                if (params) circuits[circuit] = { at: isNum(entry.at) ? entry.at : 0, params };
+            }
+            if (Object.keys(circuits).length) out[uri] = circuits;
+        }
+        return out;
+    }
+
+    /** Everything stored, in the shape the webview uses: `{ [file URI]: StoredFile }`. */
+    all(): Record<string, StoredFile> {
+        const out: Record<string, StoredFile> = {};
+        const stored = this.read();
+        for (const uri of Object.keys(stored)) {
+            out[uri] = {};
+            for (const circuit of Object.keys(stored[uri])) out[uri][circuit] = stored[uri][circuit].params;
         }
         return out;
     }
 
     /**
-     * Replaces one file's data (`null` or nothing usable removes the file).
-     * The most recently saved files are kept when there are more than MAX_FILES.
+     * Replaces one file's data (`null` or nothing usable removes the file's circuits). A circuit whose
+     * values are unchanged keeps its age; a changed or new one is the most recent. Over MAX_CIRCUITS
+     * the least recently changed circuits of the whole workspace are dropped.
      */
     async save(uri: unknown, data: unknown): Promise<void> {
         if (typeof uri !== 'string' || !uri || uri.length > 2000) return;
-        const all = this.all();
-        delete all[uri];   // re-inserted last: the newest file is the last key
-        const file = sanitizeFile(data);
-        if (file) all[uri] = file;
-        const keys = Object.keys(all);
-        for (const old of keys.slice(0, Math.max(0, keys.length - MAX_FILES))) delete all[old];
+        const all = this.read();
+        const before = all[uri] ?? {};
+        const clean = sanitizeFile(data);
+        const next: Record<string, StoredCircuit> = {};
+        const at = this.now();
+        for (const circuit of Object.keys(clean ?? {})) {
+            const params = clean![circuit];
+            const old = before[circuit];
+            next[circuit] = { params, at: old && JSON.stringify(old.params) === JSON.stringify(params) ? old.at : at };
+        }
+        if (Object.keys(next).length) all[uri] = next; else delete all[uri];
+
+        const entries: { uri: string; circuit: string; at: number }[] = [];
+        for (const u of Object.keys(all)) for (const c of Object.keys(all[u])) entries.push({ uri: u, circuit: c, at: all[u][c].at });
+        if (entries.length > MAX_CIRCUITS) {
+            entries.sort((a, b) => a.at - b.at);   // stable: equal ages keep their stored order
+            for (const e of entries.slice(0, entries.length - MAX_CIRCUITS)) {
+                delete all[e.uri][e.circuit];
+                if (!Object.keys(all[e.uri]).length) delete all[e.uri];
+            }
+        }
         await this.memento.update(PARAMETERS_KEY, Object.keys(all).length ? all : undefined);
     }
 }
