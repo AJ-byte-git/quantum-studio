@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { AnalyzeResult, CircuitExtractorService, CircuitMetadata, InspectResult } from './CircuitExtractorService';
 import { LiveCircuitController } from './LiveCircuitController';
+import { parameterValuesKey, sanitizeParameterValues } from './ParameterStorage';
 
 /** Codes the Inspector answers with itself, without a backend request. */
 export const INSPECT_CODES = {
@@ -34,6 +35,8 @@ export interface InspectRunRequest {
     circuit: unknown;
     /** Refresh: re-extract the document first, then inspect, never from the cache. */
     refresh?: unknown;
+    /** V2-F4: `{ parameter name: number }` from the parameter strip; sent to the backend as is (after checks). */
+    parameterValues?: unknown;
 }
 
 interface Inspected {
@@ -44,6 +47,8 @@ interface Inspected {
 
 interface CachedInspection {
     circuit: string;
+    /** The parameter values the result is for (`parameterValuesKey`), so moving a slider is never answered with another point. */
+    values: string;
     version: number;
     text: string;
     snapshot: CircuitMetadata;
@@ -62,7 +67,8 @@ const MAX_CACHED_FILES = 4;
  *   with that circuit (`snapshot`). While the document differs from that
  *   extraction it answers `STALE` without a request; with `refresh` it forces
  *   a new extraction first. The last result per file is reused while it still
- *   matches (V1 spec §14.1: nothing is re-run that need not be).
+ *   matches: same circuit, text and, since V2-F4, the same parameter values
+ *   (V1 spec §14.1: nothing is re-run that need not be).
  * - `inspectStale`: posted when the document stops (or starts again) matching
  *   the inspected text; Canvas then shows "Paused, code changed".
  * - The current step's line (`inspectStep`) is a whole-line editor decoration
@@ -114,6 +120,8 @@ export class InspectorController implements vscode.Disposable {
         const requestId = String(msg.requestId ?? '');
         const uri = String(msg.uri ?? '');
         const circuit = typeof msg.circuit === 'string' ? msg.circuit : '';
+        const parameterValues = sanitizeParameterValues(msg.parameterValues);
+        const values = parameterValuesKey(parameterValues);
         const fail = (error: string, code?: string, parameters?: string[]) =>
             this.post({ type: 'inspectResult', requestId, uri, circuit, ok: false, error, code, parameters });
 
@@ -146,7 +154,7 @@ export class InspectorController implements vscode.Disposable {
             }
 
             const hit = this.cache.get(uri);
-            if (!msg.refresh && hit && hit.circuit === circuit && hit.version === shown.version && hit.text === shown.text) {
+            if (!msg.refresh && hit && hit.circuit === circuit && hit.values === values && hit.version === shown.version && hit.text === shown.text) {
                 this.remember(uri, shown.text, shown.version);
                 this.post({ type: 'inspectResult', requestId, uri, circuit, ok: true, version: hit.version, snapshot: hit.snapshot,
                     result: hit.result, elapsedMs: hit.elapsedMs, cached: true });
@@ -154,14 +162,16 @@ export class InspectorController implements vscode.Disposable {
             }
 
             const startedAt = Date.now();
-            const res: AnalyzeResult = await this.extractor.analyze('inspect', { code: shown.text, circuit }, controller.signal);
+            const payload: Record<string, unknown> = { code: shown.text, circuit };
+            if (parameterValues) payload.parameterValues = parameterValues;
+            const res: AnalyzeResult = await this.extractor.analyze('inspect', payload, controller.signal);
             if (res.cancelled) { cancelled(); return; }
             if (!res.success || !isInspectResult(res.result)) {
                 fail(res.error || 'The Inspector returned a result that could not be read.', res.code || 'INVALID_RESPONSE', res.parameters);
                 return;
             }
             const elapsedMs = Date.now() - startedAt;
-            this.store(uri, { circuit, version: shown.version, text: shown.text, snapshot, result: res.result, elapsedMs });
+            this.store(uri, { circuit, values, version: shown.version, text: shown.text, snapshot, result: res.result, elapsedMs });
             this.remember(uri, shown.text, shown.version);
             this.post({ type: 'inspectResult', requestId, uri, circuit, ok: true, version: shown.version, snapshot,
                 result: res.result, elapsedMs, cached: false });

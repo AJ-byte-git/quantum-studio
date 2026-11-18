@@ -12,6 +12,11 @@
    - `inspectStep { uri, line }` asks the extension to mark the step's line.
    - The mode is remembered per file (webview state) for the session.
 
+   Parameters (V2 spec §7, "F4"): the parameter strip (param-strip.js, the same
+   store as Analyze) sits above the scrubber. Each request carries the current
+   `parameterValues`; a slider move re-runs /inspect 300 ms after the last
+   change (latest wins) while the steps already shown stay on screen.
+
    The state machine is inspector-model.js. Three.js and bloch-view.js are
    loaded with import() on the first entry to Step mode, from the URIs the
    extension puts on <body> (data-three-uri, data-bloch-uri).
@@ -60,6 +65,8 @@
     // ── Static elements (provider HTML) ────────────────────────────────────
     const liveBtn = $('canvas-mode-live');
     const stepBtn = $('canvas-mode-step');
+    const paramsSlot = $('inspector-params');
+    const paramStore = window.paramStore;
     const scrubber = $('inspector-scrubber');
     const prevBtn = $('inspector-prev');
     const nextBtn = $('inspector-next');
@@ -132,7 +139,10 @@
 
     function selectionAction(type) {
         const c = store.getSelectedCircuit();
-        return { type, circuit: c ? c.name : null, numQubits: c ? c.num_qubits : undefined };
+        const sel = paramStore ? paramStore.selection() : null;
+        const action = { type, circuit: c ? c.name : null, numQubits: c ? c.num_qubits : undefined };
+        if (sel && c && sel.circuit === c.name) action.parameterValues = sel.values;
+        return action;
     }
 
     function dispatch(uri, action) {
@@ -213,6 +223,24 @@
 
     // The toggle's availability follows the extraction (no Canvas re-render from here).
     store.subscribe(() => renderToggle(activeUri() ? stateFor(activeUri()) : null));
+
+    // ── Parameter strip (V2-F4) ────────────────────────────────────────────
+    if (paramsSlot && window.ParamStrip) window.ParamStrip.mount(paramsSlot);
+    if (paramStore) {
+        // 300 ms after the last slider change (the store debounces): inspect again with the new values.
+        // Only while Canvas is showing: a hidden Step view catches up when it is shown again.
+        const rerunIfChanged = () => {
+            const uri = activeUri();
+            if (!uri || !store.hasCircuits() || !paramStore.isVisible('canvas')) return;
+            const s = stateFor(uri);
+            const sel = paramStore.selection();
+            if (s.mode !== 'step' || !sel || sel.disabled || sel.circuit !== store.getSelectedName()) return;
+            if (s.circuit !== sel.circuit || s.valuesKey === JSON.stringify(sel.values)) return;   // already for these values
+            dispatch(uri, selectionAction('params'));
+        };
+        paramStore.onCommit(rerunIfChanged);
+        paramStore.onVisible(rerunIfChanged);
+    }
 
     // ── Toggle (radiogroup, ←/→ moves between the two) ─────────────────────
     function setMode(mode) {
@@ -300,6 +328,7 @@
         renderToggle(s);
         const stepping = !!s && s.mode === 'step';
         show(panel, stepping);
+        show(paramsSlot, stepping);   // the strip hides itself when the circuit has no parameters
         renderStatus();
         if (!stepping) {
             show(scrubber, false);
@@ -350,6 +379,7 @@
             case 'ready': {
                 const secs = s.elapsedMs !== null ? ' · computed in ' + (s.elapsedMs / 1000).toFixed(1) + 's' : '';
                 statusLine.append(icon('debug-step-over'), el('span', { text: 'Step mode' + secs }));
+                if (s.updating) statusLine.append(el('span', { text: '· Updating…' }));
                 if (s.note && !s.stale) statusLine.append(el('span', { text: '· ' + s.note }));
                 break;
             }
@@ -408,12 +438,17 @@
         let text = err.message;
         let hint = err.code === 'RUNNER_UNAVAILABLE' ? RUNNER_HINT : null;
         if (err.code === 'RUNNER_BUSY') text = 'Runner busy, try again.';
-        if (err.code === 'UNBOUND_PARAMETERS') {
-            const names = Array.isArray(err.parameters) && err.parameters.length ? err.parameters : null;
+        const strip = paramStore ? paramStore.selection() : null;
+        const namesOf = Array.isArray(err.parameters) && err.parameters.length ? err.parameters : null;
+        if (err.code === 'UNBOUND_PARAMETERS' && namesOf && strip && namesOf.every(n => strip.names.includes(n))) {
+            // Every one of them has a slider (V2-F4), so this can only be a race: say it plainly.
+            hint = null;
+        } else if (err.code === 'UNBOUND_PARAMETERS') {
+            const names = namesOf;
             const list = names
                 ? names.slice(0, NAMES_SHOWN).join(', ') + (names.length > NAMES_SHOWN ? ' and ' + (names.length - NAMES_SHOWN) + ' more' : '')
                 : null;
-            // Until the parameter controls exist (F4 will point at them), say how to bind in code.
+            // A parameter without a slider (the extraction did not list it): say how to bind it in code.
             // The key is the parameter's name as a string, which assign_parameters accepts
             // whatever the user's Python variable is called.
             text = (list ? 'This circuit has unbound parameters: ' + list + '.' : text.replace(/\.?$/, '.'))
@@ -424,7 +459,8 @@
         retry.addEventListener('click', () => refresh(activeUri()));
         errorBox.append(el('div', { className: 'analyze-error' }, [icon('warning'), el('span', { text })]));
         if (hint) errorBox.appendChild(el('code', { className: 'error-hint', text: hint }));
-        if (err.code !== 'LIMIT_EXCEEDED' && err.code !== 'UNBOUND_PARAMETERS') errorBox.appendChild(retry);
+        const sliderCovers = err.code === 'UNBOUND_PARAMETERS' && !!namesOf && !!strip && namesOf.every(n => strip.names.includes(n));
+        if (err.code !== 'LIMIT_EXCEEDED' && (err.code !== 'UNBOUND_PARAMETERS' || sliderCovers)) errorBox.appendChild(retry);
     }
 
     /** Everything that changes with the current step: cheap, so scrubbing is instant. */

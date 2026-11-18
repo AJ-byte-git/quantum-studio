@@ -38,6 +38,7 @@ class FakeNode {
     replaceChildren(...cs) { this.children = []; this._text = ''; cs.forEach(c => this.appendChild(c)); }
     setAttribute(k, v) { this.attrs[k] = String(v); }
     getAttribute(k) { return this.attrs[k]; }
+    removeAttribute(k) { delete this.attrs[k]; }
     addEventListener(type, fn) { (this.handlers[type] = this.handlers[type] || []).push(fn); }
     click() { (this.handlers.click || []).forEach(h => h({ target: this, type: 'click' })); }
     querySelector() { return null; }

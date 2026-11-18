@@ -17,6 +17,7 @@ import { LiveCircuitController } from './services/LiveCircuitController';
 import { LineMappingController } from './services/LineMappingController';
 import { DiagnosticsController } from './services/DiagnosticsController';
 import { InspectorController } from './services/InspectorController';
+import { ParameterStorage, sanitizeParameterValues } from './services/ParameterStorage';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
@@ -33,6 +34,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private readonly _diagnostics: DiagnosticsController;
   /** Canvas Step mode: /inspect requests, staleness, current-step decoration (V2 spec §4). */
   private readonly _inspector: InspectorController;
+  /** Parameter strip values and ranges, kept per file + circuit + parameter in `workspaceState` (V2 spec §7). */
+  private readonly _parameters: ParameterStorage;
   /** In-flight Analyze requests, keyed by the webview's requestId. */
   private readonly _analyzeRequests = new Map<string, AbortController>();
   /** Last `activeFile` payload posted, to skip identical re-posts. */
@@ -48,6 +51,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     private readonly _context: vscode.ExtensionContext
   ) {
     this.logger = ErrorLogger.getInstance();
+    this._parameters = new ParameterStorage(this._context.workspaceState);
     this._live = new LiveCircuitController(
       this._extractor,
       msg => { this._view?.webview.postMessage(msg); },
@@ -101,6 +105,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._lines.onWebviewReady();
           this._diagnostics.onWebviewReady();
           this._inspector.onWebviewReset();
+          // The parameter strip's remembered values and ranges (the webview prunes what the code no longer has).
+          this._view?.webview.postMessage({ type: 'parametersState', files: this._parameters.all() });
           this._flushPendingShowSettings();
           this._flushPendingChatPrefill();
           break;
@@ -254,6 +260,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         case 'revealLine': {
           // A mapped gate was clicked in Canvas: jump to its line.
           this._lines.reveal(String(data.uri ?? ''), Number(data.line)).catch(err => this.logger.log('revealLine failed', err));
+          break;
+        }
+        case 'parametersSave': {
+          // The strip's values for one file (null clears it): remembered across VS Code restarts (D3).
+          this._parameters.save(data.uri, data.data).catch(err => this.logger.log('parametersSave failed', err));
           break;
         }
         case 'analyzeRun': {
@@ -430,7 +441,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     this._analyzeRequests.get(requestId)?.abort();
     this._analyzeRequests.set(requestId, controller);
     try {
-      const params = (data.params && typeof data.params === 'object') ? data.params : {};
+      const params = (data.params && typeof data.params === 'object') ? { ...data.params } : {};
+      // The strip's values (V2 spec §7): every analysis op takes them; only finite numbers go to the backend.
+      const parameterValues = sanitizeParameterValues(params.parameterValues);
+      delete params.parameterValues;
+      if (parameterValues) params.parameterValues = parameterValues;
       const res = await this._extractor.analyze(op, { ...params, code: doc.getText(), circuit: data.circuit }, controller.signal);
       if (res.cancelled) {
         this._view?.webview.postMessage({ type: 'analyzeCancelled', requestId, op });
@@ -952,6 +967,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div id="canvas-drawing-wrap" class="drawing" hidden>
                     <pre id="canvas-drawing"></pre>
                 </div>
+                <!-- V2 F4: the parameter strip, mounted by param-strip.js (hidden when the circuit has no parameters) -->
+                <div id="inspector-params" class="param-slot" hidden></div>
                 <div id="inspector-scrubber" class="scrubber" role="group" aria-label="Step through the circuit" hidden>
                     <button type="button" id="inspector-prev" class="btn-secondary icon-btn" aria-label="Previous step" title="Previous step (←)">
                         <i class="codicon codicon-chevron-left" aria-hidden="true"></i>
@@ -1639,6 +1656,10 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
 </script>
   <script src="${mediaJs('tabs.js')}"></script>
   <script src="${mediaJs('circuit-views.js')}"></script>
+  <script src="${mediaJs('params-model.js')}"></script>
+  <script src="${mediaJs('observable-parser.js')}"></script>
+  <script src="${mediaJs('sweep-chart.js')}"></script>
+  <script src="${mediaJs('param-strip.js')}"></script>
   <script src="${mediaJs('analyze.js')}"></script>
   <script src="${mediaJs('inspector-model.js')}"></script>
   <script src="${mediaJs('inspector.js')}"></script>

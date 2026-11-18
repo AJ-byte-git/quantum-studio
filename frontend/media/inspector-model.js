@@ -6,13 +6,14 @@
    URI and calls `reduce(state, action)`, which returns
    `{ state, effects }`. Effects are messages to post to the extension:
 
-     { type: 'inspectRun', requestId, uri, circuit, refresh }
+     { type: 'inspectRun', requestId, uri, circuit, refresh, parameterValues? }
      { type: 'inspectCancel', requestId }
      { type: 'inspectStep', uri, line }      line: 1-based, or null (no mark)
 
    status: 'idle'    Live mode, or Step mode with nothing requested yet
            'loading' request in flight (< 2s)      'slow' (≥ 2s, Cancel shown)
-           'ready'   result shown (`stale`: the code changed since)
+           'ready'   result shown (`stale`: the code changed since; `updating`: a request for
+                     new parameter values is in flight and the shown result stays, V2-F4)
            'paused'  the code changed and there is no result: "Refresh to re-run"
            'error'   the request failed (`error`); the Live drawing stays usable
            'cancelled'
@@ -36,6 +37,8 @@
             elapsedMs: null,
             current: 0,           // current step, 0 … lastStep(state)
             stale: false,
+            valuesKey: null,      // JSON of the parameter values the shown / requested steps are for (V2-F4)
+            updating: false,      // a parameter-value re-run is in flight; the shown steps stay meanwhile (V2-F4)
             error: null,          // { message, code, parameters }
             note: null,           // a message shown with the paused banner (e.g. why Refresh failed)
             lastLine: undefined,  // last line posted with inspectStep (skip repeats)
@@ -122,10 +125,11 @@
      * Starts a request for `circuit` (cancelling one in flight). A circuit wider
      * than the Inspector's cap fails at once, without a request.
      */
-    function request(s, uri, action, effects, refresh) {
-        if (s.requestId && (s.status === 'loading' || s.status === 'slow')) {
+    function request(s, uri, action, effects, refresh, soft) {
+        if (s.requestId && (s.status === 'loading' || s.status === 'slow' || s.updating)) {
             effects.push({ type: 'inspectCancel', requestId: s.requestId });
         }
+        s.updating = false;
         const circuit = action.circuit || null;
         const sameCircuit = s.circuit === circuit;
         s.circuit = circuit;
@@ -154,8 +158,11 @@
             return;
         }
         s.requestId = nextRequestId();
-        s.status = 'loading';
-        effects.push({ type: 'inspectRun', requestId: s.requestId, uri, circuit, refresh: !!refresh });
+        s.valuesKey = action.parameterValues ? JSON.stringify(action.parameterValues) : null;
+        if (soft) s.updating = true; else s.status = 'loading';
+        const msg = { type: 'inspectRun', requestId: s.requestId, uri, circuit, refresh: !!refresh };
+        if (action.parameterValues && typeof action.parameterValues === 'object') msg.parameterValues = action.parameterValues;
+        effects.push(msg);
     }
 
     /**
@@ -164,6 +171,10 @@
      *   { type: 'leave' }                            the user chose Live
      *   { type: 'show', circuit, numQubits }         selection or active file changed while in Step mode
      *   { type: 'refresh', circuit, numQubits }      Refresh (re-extract, then inspect)
+     *   { type: 'params', circuit, numQubits, parameterValues }
+     *                                                the parameter values changed (committed 300 ms after the
+     *                                                last slider move, latest wins): inspect again, keeping the
+     *                                                steps shown until the new ones arrive (V2-F4)
      *   { type: 'slow', requestId }                  2s passed
      *   { type: 'result', msg }                      inspectResult from the extension
      *   { type: 'cancelled', msg }                   inspectCancelled
@@ -183,9 +194,10 @@
                 request(s, uri, action, effects, false);
                 break;
             case 'leave':
-                if (s.requestId && (s.status === 'loading' || s.status === 'slow')) {
+                if (s.requestId && (s.status === 'loading' || s.status === 'slow' || s.updating)) {
                     effects.push({ type: 'inspectCancel', requestId: s.requestId });
                 }
+                s.updating = false;
                 s.mode = 'live';
                 s.status = s.result ? 'ready' : 'idle';
                 s.requestId = null;
@@ -198,6 +210,11 @@
                 if (s.mode !== 'step') break;
                 request(s, uri, action, effects, true);
                 break;
+            case 'params':
+                if (s.mode !== 'step') break;
+                // With steps on screen for this circuit they stay (and the scrubber with them) until the new ones arrive.
+                request(s, uri, action, effects, false, s.status === 'ready' && !!s.result && s.circuit === (action.circuit || null));
+                break;
             case 'slow':
                 if (s.status === 'loading' && action.requestId === s.requestId) s.status = 'slow';
                 break;
@@ -205,6 +222,7 @@
                 const msg = action.msg || {};
                 if (!s.requestId || msg.requestId !== s.requestId) break;   // older or cancelled request
                 s.requestId = null;
+                s.updating = false;
                 if (msg.ok && msg.result && Array.isArray(msg.result.steps)) {
                     const keep = s.result && s.circuit === msg.circuit;
                     s.status = 'ready';
@@ -239,6 +257,7 @@
                 const msg = action.msg || {};
                 if (!s.requestId || msg.requestId !== s.requestId) break;
                 s.requestId = null;
+                s.updating = false;
                 s.status = s.result ? 'ready' : 'cancelled';
                 if (s.result) s.note = 'Cancelled. Showing the previous result.';
                 break;
