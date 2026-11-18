@@ -898,3 +898,20 @@ button { font-family: inherit; }
 .sweep-tip-text { fill: var(--fg); font-size: 10px; font-family: var(--vscode-editor-font-family, monospace); }
 .sweep-readout { font-size: 0.8em; min-height: 1.4em; margin-top: 4px; font-variant-numeric: tabular-nums; font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
 .sweep-summary { margin-top: 4px; }
+
+/* ── V2 F6: Compare card and the Optimize self-check line ───────────────── */
+.compare-result,
+.selfcheck-line { display: flex; align-items: flex-start; gap: 6px; line-height: 1.4; min-width: 0; }
+.compare-result { font-size: 0.95em; font-weight: 600; margin-top: 2px; }
+.selfcheck-line { font-size: 0.85em; margin-top: 8px; }
+.compare-result .codicon,
+.selfcheck-line .codicon { font-size: 14px; flex-shrink: 0; margin-top: 1px; }
+.compare-result span,
+.selfcheck-line span { min-width: 0; overflow-wrap: anywhere; }
+.compare-result.is-ok,
+.selfcheck-line.is-ok { color: var(--success); }
+.compare-result.is-bad,
+.selfcheck-line.is-bad { color: var(--error); }
+.selfcheck-line.is-skipped { color: var(--desc); }
+.cmp-none { margin-top: 0; }
+.compare-extra { margin-top: 4px; }

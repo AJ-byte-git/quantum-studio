@@ -115,11 +115,11 @@ export interface ExtractionResult {
     cancelled?: boolean;
 }
 
-export type AnalyzeOp = 'simulate' | 'statevector' | 'noise' | 'optimize' | 'observable' | 'sweep';
-export const ANALYZE_OPS: readonly AnalyzeOp[] = ['simulate', 'statevector', 'noise', 'optimize', 'observable', 'sweep'];
+export type AnalyzeOp = 'simulate' | 'statevector' | 'noise' | 'optimize' | 'observable' | 'sweep' | 'equivalence';
+export const ANALYZE_OPS: readonly AnalyzeOp[] = ['simulate', 'statevector', 'noise', 'optimize', 'observable', 'sweep', 'equivalence'];
 /**
  * Every `/api/circuit/<op>` analysis endpoint: the Analyze cards' ops (V2-F4 added `observable` and
- * `sweep`) plus the State Inspector (V2-F1). Every one accepts `parameterValues: { name: number }`.
+ * `sweep`, V2-F6 `equivalence`: its payload names `circuitA` and `circuitB`) plus the State Inspector (V2-F1). Every one accepts `parameterValues: { name: number }`.
  */
 export type CircuitOp = AnalyzeOp | 'inspect';
 
@@ -225,7 +225,7 @@ export class CircuitExtractorService {
 
     /**
      * `POST /api/circuit/<op>` (spec §12.4–§12.7, `/inspect`, V2 spec §4.3, and `/observable`,
-     * `/sweep`, V2 spec §7).
+     * `/sweep`, V2 spec §7, and `/equivalence`, V2 spec §9).
      * `payload` holds code, circuit and the op's params.
      */
     async analyze(op: CircuitOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> {
