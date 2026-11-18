@@ -47,6 +47,11 @@ export interface CircuitMetadata {
     creationLine?: number | null;
     /** V2 (F3): the runner's quantum lint results for this circuit. Absent from older runners. */
     diagnostics?: CircuitDiagnostic[];
+    /**
+     * V2 (F4): the circuit's free parameters in Qiskit's order (`ParameterVector` elements are
+     * named `θ[0]`, `θ[1]`, …); empty when there are none. Absent from older runners.
+     */
+    parameters?: { name: string }[];
 }
 
 /** One rule result from the runner (`diagnostics.py`; ids are stable contract values). */
@@ -110,9 +115,12 @@ export interface ExtractionResult {
     cancelled?: boolean;
 }
 
-export type AnalyzeOp = 'simulate' | 'statevector' | 'noise' | 'optimize';
-export const ANALYZE_OPS: readonly AnalyzeOp[] = ['simulate', 'statevector', 'noise', 'optimize'];
-/** Every `/api/circuit/<op>` analysis endpoint: the Analyze cards' ops plus the State Inspector (V2-F1). */
+export type AnalyzeOp = 'simulate' | 'statevector' | 'noise' | 'optimize' | 'observable' | 'sweep';
+export const ANALYZE_OPS: readonly AnalyzeOp[] = ['simulate', 'statevector', 'noise', 'optimize', 'observable', 'sweep'];
+/**
+ * Every `/api/circuit/<op>` analysis endpoint: the Analyze cards' ops (V2-F4 added `observable` and
+ * `sweep`) plus the State Inspector (V2-F1). Every one accepts `parameterValues: { name: number }`.
+ */
 export type CircuitOp = AnalyzeOp | 'inspect';
 
 /** One step of `POST /api/circuit/inspect` (V2 spec §4.3). */
@@ -156,7 +164,7 @@ export interface AnalyzeResult {
     meta?: AnalyzeMeta;
     error?: string;
     code?: string;
-    /** V2 (F1): the unbound parameter names of a `UNBOUND_PARAMETERS` error. */
+    /** V2 (F1, every op since F4): the unbound parameter names of a `UNBOUND_PARAMETERS` error. */
     parameters?: string[];
     cancelled?: boolean;
 }
@@ -216,7 +224,8 @@ export class CircuitExtractorService {
     }
 
     /**
-     * `POST /api/circuit/<op>` (spec §12.4–§12.7, and `/inspect`, V2 spec §4.3).
+     * `POST /api/circuit/<op>` (spec §12.4–§12.7, `/inspect`, V2 spec §4.3, and `/observable`,
+     * `/sweep`, V2 spec §7).
      * `payload` holds code, circuit and the op's params.
      */
     async analyze(op: CircuitOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> {
