@@ -66,8 +66,9 @@ Five cards that run on the selected circuit:
 - **Simulation**: measurement histogram for a chosen number of shots
 - **Statevector**: the circuit's amplitudes
 - **Noise**: simulate under a noise model of your choice and strength, compared with the ideal result
-- **Optimize**: transpile at optimization level 0–3 and see what changed
+- **Optimize**: transpile at optimization level 0–3 and see what changed, with an automatic check that the behaviour is preserved
 - **Observable**: the exact expectation value ⟨O⟩ of a Pauli observable (`ZZ`, `0.5*XX + 0.5*ZI`, or `Z0 Z1`), and a sweep chart of ⟨O⟩ against one parameter
+- **Compare**: pick two circuits from the file and see whether they do the same thing (up to global phase, ≤ 10 qubits), or how far apart they are
 
 Long runs show a **Cancel** link.
 
@@ -157,6 +158,7 @@ quantum-studio/ (VS Code Extension - TypeScript)
 │   │   ├── analyze.js                  # Analyze tab (5 cards)
 │   │   ├── param-strip.js              # Parameter strip (+ params-model.js)
 │   │   ├── observable-parser.js        # Observable syntax check
+│   │   ├── compare-model.js            # Compare result and self-check wording
 │   │   ├── sweep-chart.js              # Sweep chart (SVG)
 │   │   ├── inspector.js                # Canvas Step mode (+ inspector-model.js)
 │   │   ├── bloch-view.js               # 3D Bloch spheres (Three.js)
@@ -331,6 +333,7 @@ quantum-studio/
 │       ├── params-model.js
 │       ├── param-strip.js
 │       ├── observable-parser.js
+│       ├── compare-model.js
 │       ├── sweep-chart.js
 │       ├── inspector-model.js
 │       ├── inspector.js
