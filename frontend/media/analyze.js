@@ -457,12 +457,18 @@
     // value re-runs 300 ms after the last change (the store debounces), once it was computed.
     if (paramStore) {
         paramStore.onChange(() => { refreshNotices(); syncSweepControls(); moveSweepMarker(); });
-        paramStore.onCommit(({ uri, circuit }) => {
+        // Only while Analyze is showing: a hidden Observable card catches up when it is shown again
+        // (it re-runs if its value was computed for other parameter values).
+        const followSliders = () => {
             const ctl = controllers.observable;
             const sel = selection();
-            if (!ctl.computed || !sel || sel.disabled || ctl.computed !== uri + '\n' + circuit || sel.uri !== uri || sel.circuit !== circuit) return;
+            if (!ctl.computed || !sel || sel.disabled || ctl.computed !== sel.uri + '\n' + sel.circuit) return;
+            if (!paramStore.isVisible('analyze')) return;
+            if (ctl.usedKey === keyFor(ctl) || (ctl.running && ctl.runKey === keyFor(ctl))) return;   // already for these values
             run(ctl, { auto: true, params: ctl.computedParams });
-        });
+        };
+        paramStore.onCommit(followSliders);
+        paramStore.onVisible(followSliders);
     }
 
     function renderError(ctl, error, code) {

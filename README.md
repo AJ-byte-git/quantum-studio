@@ -103,7 +103,7 @@ Docker container. Circuit simulation is not sent to a quantum computer or a clou
 - Canvas **Step mode** runs one analysis when you enter it or press Refresh (well under a
   second, even at its 12-qubit cap); scrubbing through the steps runs nothing. On a circuit
   with parameters, moving a slider re-runs it (and the Observable value, once computed) after
-  a 300 ms pause; nothing else re-runs by itself.
+  a 300 ms pause, only while that tab is showing; nothing else re-runs by itself.
 - On laptops, expect fan noise and faster battery drain during heavy runs.
 
 **Monitor it:** `docker stats qiskit-runner`, or your system monitor.

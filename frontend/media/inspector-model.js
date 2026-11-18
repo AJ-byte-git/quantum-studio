@@ -37,6 +37,7 @@
             elapsedMs: null,
             current: 0,           // current step, 0 … lastStep(state)
             stale: false,
+            valuesKey: null,      // JSON of the parameter values the shown / requested steps are for (V2-F4)
             updating: false,      // a parameter-value re-run is in flight; the shown steps stay meanwhile (V2-F4)
             error: null,          // { message, code, parameters }
             note: null,           // a message shown with the paused banner (e.g. why Refresh failed)
@@ -157,6 +158,7 @@
             return;
         }
         s.requestId = nextRequestId();
+        s.valuesKey = action.parameterValues ? JSON.stringify(action.parameterValues) : null;
         if (soft) s.updating = true; else s.status = 'loading';
         const msg = { type: 'inspectRun', requestId: s.requestId, uri, circuit, refresh: !!refresh };
         if (action.parameterValues && typeof action.parameterValues === 'object') msg.parameterValues = action.parameterValues;

@@ -23,6 +23,9 @@
    Consumers (analyze.js, inspector.js) use:
      paramStore.selection()   { uri, circuit, names, values, key, disabled } or null
      paramStore.onChange / onCommit   (params-model.js)
+     paramStore.isVisible(view) / onVisible(fn)   view 'canvas' | 'analyze': auto-updates (Step mode,
+         the Observable value) run only for the view that is showing; a hidden one catches up when
+         it is shown again, by comparing the current values with the ones its result was computed for
 
    Security: parameter names come from the user's code: textContent only.
    ========================================================================= */
@@ -90,6 +93,21 @@
         }
         renderAll();
     }
+
+    // ── Visibility (V2-F4: auto-updates only for the view that is showing) ──
+    /** True while `view` ('canvas' | 'analyze') is the open tab and the sidebar itself is not hidden. */
+    params.isVisible = function (view) {
+        if (document.visibilityState === 'hidden') return false;
+        const tabs = window.quantumTabs;
+        return !tabs || tabs.active() === view;
+    };
+    const visibleListeners = new Set();
+    /** `fn()` whenever a tab is shown or the sidebar becomes visible again (ask `isVisible` for your view). */
+    params.onVisible = function (fn) { visibleListeners.add(fn); return () => visibleListeners.delete(fn); };
+    document.addEventListener('tabChanged', () => visibleListeners.forEach(fn => fn()));
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'hidden') visibleListeners.forEach(fn => fn());
+    });
 
     // ── DOM helpers ────────────────────────────────────────────────────────
     function el(tag, opts, children) {

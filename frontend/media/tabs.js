@@ -46,6 +46,8 @@
         const t = bar.querySelector('.tab.active');
         return t ? t.dataset.view : viewIds[0];
     }
+    // Which view is showing (param-strip.js: auto-updates only run for a visible view, V2 F4).
+    window.quantumTabs = { active: activeTabId };
 
     tabs.forEach(t => t.addEventListener('click', () => switchTab(t.dataset.view)));
 

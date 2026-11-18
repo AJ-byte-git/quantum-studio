@@ -986,6 +986,96 @@ test('Step mode: UNBOUND_PARAMETERS with a slider for every name is shown plainl
     assert.ok(old.byClass(old.$('inspector-panel'), 'inspector-error')[0].textContent.includes('assign_parameters'));
 });
 
+// ── Auto-updates only for the visible view (master decision, V2-F4) ─────────
+
+/** Which tab shows: the tab bar's `window.quantumTabs`, plus the `tabChanged` event it fires. */
+function showTab(env, view) {
+    env.window.quantumTabs = { active: () => view };
+    env.document.dispatchEvent({ type: 'tabChanged', detail: { viewId: view } });
+}
+
+const move = (env, strip, value) => { const sl = env.sliders(strip)[0]; sl.value = String(value); env.fire(sl, 'input'); env.timers.fire(); };
+
+test('visibility: Step mode follows the slider only while Canvas shows; it catches up once when Canvas is shown again', () => {
+    const env = loadWebview([qc('θ')]);
+    showTab(env, 'canvas');
+    env.$('canvas-mode-step').click();
+    answerInspect(env);
+    showTab(env, 'analyze');
+    const count = env.of('inspectRun').length;
+    move(env, env.strips()[0], 1);
+    move(env, env.strips()[0], 1.5);
+    assert.strictEqual(env.of('inspectRun').length, count, 'a hidden Step view sends nothing');
+    showTab(env, 'canvas');
+    assert.strictEqual(env.of('inspectRun').length, count + 1, 'one request on becoming visible');
+    assert.deepStrictEqual(plain(env.of('inspectRun').slice(-1)[0].parameterValues), { 'θ': 1.5 });
+    showTab(env, 'analyze'); showTab(env, 'canvas');
+    assert.strictEqual(env.of('inspectRun').length, count + 1, 'nothing changed: no further request');
+});
+
+test('visibility: values moved away and back while hidden cost no request', () => {
+    const env = loadWebview([qc('θ')]);
+    showTab(env, 'canvas');
+    env.$('canvas-mode-step').click();
+    answerInspect(env);
+    answerInspect(env);
+    showTab(env, 'analyze');
+    const count = env.of('inspectRun').length;
+    move(env, env.strips()[0], 1);
+    move(env, env.strips()[0], 0);
+    showTab(env, 'canvas');
+    assert.strictEqual(env.of('inspectRun').length, count);
+});
+
+test('visibility: the Observable value follows the slider only while Analyze shows, and catches up when shown again', () => {
+    const env = loadWebview([qc('θ')]);
+    showTab(env, 'analyze');
+    env.$('an-obs-input').value = 'Z0';
+    env.reply(env.run('observable'), { expectation: 0.9, numQubits: 1, terms: 1 });
+    showTab(env, 'canvas');
+    move(env, env.strips()[1], 2);
+    assert.strictEqual(env.of('analyzeRun').length, 1, 'hidden: no request');
+    showTab(env, 'analyze');
+    const runs = env.of('analyzeRun');
+    assert.strictEqual(runs.length, 2, 'one request when Analyze is shown');
+    assert.deepStrictEqual(plain(runs[1].params.parameterValues), { 'θ': 2 });
+    env.reply(runs[1], { expectation: 0.5, numQubits: 1, terms: 1 });
+    showTab(env, 'canvas'); showTab(env, 'analyze');
+    assert.strictEqual(env.of('analyzeRun').length, 2, 'already up to date: nothing more');
+});
+
+test('visibility: with both views open only the showing one runs; a hidden sidebar runs nothing and catches up when shown', () => {
+    const env = loadWebview([qc('θ')]);
+    showTab(env, 'analyze');
+    env.$('an-obs-input').value = 'Z0';
+    env.reply(env.run('observable'), { expectation: 0.9, numQubits: 1, terms: 1 });
+    showTab(env, 'canvas');
+    env.$('canvas-mode-step').click();
+    answerInspect(env);
+    const [obsBefore, stepBefore] = [env.of('analyzeRun').length, env.of('inspectRun').length];
+    move(env, env.strips()[0], 1);
+    assert.deepStrictEqual([env.of('analyzeRun').length, env.of('inspectRun').length], [obsBefore, stepBefore + 1], 'Canvas shows: only Step runs');
+    answerInspect(env);
+
+    env.document.visibilityState = 'hidden';
+    move(env, env.strips()[1], 2);
+    assert.deepStrictEqual([env.of('analyzeRun').length, env.of('inspectRun').length], [obsBefore, stepBefore + 1], 'sidebar hidden: nothing runs');
+    env.document.visibilityState = 'visible';
+    env.document.dispatchEvent({ type: 'visibilitychange' });
+    assert.strictEqual(env.of('inspectRun').length, stepBefore + 2, 'the visible view (Canvas) catches up');
+    assert.strictEqual(env.of('analyzeRun').length, obsBefore, 'Analyze is not showing: it waits');
+});
+
+test('visibility: nothing is sent for a hidden view even when several commits happen', () => {
+    const env = loadWebview([qc('θ')]);
+    showTab(env, 'analyze');
+    env.$('an-obs-input').value = 'Z0';
+    env.reply(env.run('observable'), { expectation: 0.9, numQubits: 1, terms: 1 });
+    showTab(env, 'canvas');
+    for (const v of [0.1, 0.2, 0.3, 0.4]) move(env, env.strips()[1], v);
+    assert.strictEqual(env.of('analyzeRun').length, 1);
+});
+
 (async () => {
     // Allow `node parameters.test.js` on its own; run.js drives the exported list.
 })();

@@ -228,13 +228,18 @@
     if (paramsSlot && window.ParamStrip) window.ParamStrip.mount(paramsSlot);
     if (paramStore) {
         // 300 ms after the last slider change (the store debounces): inspect again with the new values.
-        paramStore.onCommit(({ uri, circuit }) => {
-            if (uri !== activeUri() || !store.hasCircuits()) return;
+        // Only while Canvas is showing: a hidden Step view catches up when it is shown again.
+        const rerunIfChanged = () => {
+            const uri = activeUri();
+            if (!uri || !store.hasCircuits() || !paramStore.isVisible('canvas')) return;
             const s = stateFor(uri);
             const sel = paramStore.selection();
-            if (s.mode !== 'step' || !sel || sel.disabled || sel.circuit !== circuit || store.getSelectedName() !== circuit) return;
+            if (s.mode !== 'step' || !sel || sel.disabled || sel.circuit !== store.getSelectedName()) return;
+            if (s.circuit !== sel.circuit || s.valuesKey === JSON.stringify(sel.values)) return;   // already for these values
             dispatch(uri, selectionAction('params'));
-        });
+        };
+        paramStore.onCommit(rerunIfChanged);
+        paramStore.onVisible(rerunIfChanged);
     }
 
     // ── Toggle (radiogroup, ←/→ moves between the two) ─────────────────────
