@@ -14,6 +14,9 @@
     --card-bg: var(--vscode-editor-background);
     --accent: var(--vscode-button-background);
     --accent-fg: var(--vscode-button-foreground);
+    /* Emphasised text on the page background (not on a button): --accent is the button fill, which is
+       black in High Contrast themes and vanishes on the black sidebar. The link colour is readable in all themes. */
+    --emphasis: var(--vscode-textLink-foreground);
     --accent-hover: var(--vscode-button-hoverBackground);
     --button-border: var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
     --focus: var(--vscode-focusBorder);
@@ -847,7 +850,7 @@ button { font-family: inherit; }
 
 .opt-row { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: 0.9em; padding: 3px 0; font-variant-numeric: tabular-nums; }
 .opt-label { color: var(--desc); min-width: 4em; }
-.opt-values { font-weight: 700; color: var(--accent); }
+.opt-values { font-weight: 700; color: var(--emphasis); }
 .opt-delta { color: var(--desc); }
 
 /* ── V2 F4: parameter strip, Observable card, sweep chart ──────────────── */
