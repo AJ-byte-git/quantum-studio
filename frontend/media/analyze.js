@@ -1,8 +1,8 @@
 /* =========================================================================
    analyze.js: the Analyze tab (spec §5, handoff §9).
 
-   Five independent cards (Simulation, Statevector, Noise, Optimize and, since
-   V2-F4, Observable with its sweep) render into #analyze-content. They work
+   Six independent cards (Simulation, Statevector, Noise, Optimize and, since
+   V2-F4, Observable with its sweep and, since V2-F6, Compare) render into #analyze-content. They work
    on the shared circuit selection owned by circuit-views.js
    (window.circuitStore) and talk to the extension host with analyzeRun /
    analyzeCancel, receiving analyzeResult / analyzeCancelled.
@@ -14,6 +14,13 @@
    The one exception is the Observable value: once computed for a circuit it
    follows the sliders, 300 ms after the last change (latest wins). A sweep
    never re-runs by itself; its chart marks the slider's current value.
+
+   Compare (V2 spec §9, "F6"): two dropdowns pick two circuits of the file; Check
+   asks /equivalence whether they do the same thing. Both circuits are bound from
+   the stored values of both (the selected circuit's strip wins for a shared
+   name). Changing a dropdown clears the result; a slider move shows the usual
+   "Parameters changed. Run again" (never a re-run: it is a heavy op).
+   Optimize shows the runner's `selfCheck` under its table.
 
    Security: circuit names, error messages and every result value come from
    the user's code or the server. They are only ever inserted with
@@ -46,6 +53,7 @@
     const paramStore = window.paramStore;
     const Observable = window.ObservableParser;
     const Chart = window.SweepChart;
+    const Compare = window.CompareModel;
 
     const NOISE_MODELS = [
         ['depolarizing', 'Depolarizing'],
@@ -61,9 +69,10 @@
         { op: 'noise', title: 'Noise', button: 'Run with Noise', placeholder: 'Results will appear after you run.' },
         { op: 'optimize', title: 'Optimize', button: 'Transpile', placeholder: 'Results will appear after you transpile.' },
         { op: 'observable', title: 'Observable', button: 'Compute', placeholder: 'Results will appear after you compute.' },
+        { op: 'equivalence', title: 'Compare', button: 'Check', placeholder: 'Choose two circuits and check them.' },
     ];
     // The heavy cards never re-run by themselves; the Observable follows the sliders (and has no notice).
-    const NOTICE_OPS = ['simulate', 'statevector', 'noise', 'optimize', 'sweep'];
+    const NOTICE_OPS = ['simulate', 'statevector', 'noise', 'optimize', 'sweep', 'equivalence'];
 
     // ── DOM helpers ────────────────────────────────────────────────────────
     function el(tag, opts, children) {
@@ -154,12 +163,25 @@
                         text: 'Qiskit order: rightmost letter = qubit 0, or write Z0 Z1',
                     }),
                 ]);
+            case 'equivalence': {
+                const pick = (id, label) => {
+                    const select = el('select', { className: 'select', attrs: { id, 'aria-label': label } });
+                    return { select, row: el('label', { className: 'control-row' }, [el('span', { className: 'control-label', text: label }), select]) };
+                };
+                const a = pick('an-cmp-a', 'Circuit A');
+                const b = pick('an-cmp-b', 'Circuit B');
+                const none = el('div', { className: 'analyze-caption cmp-none', text: 'Add a second circuit to compare' });
+                none.hidden = true;
+                compareUi = { a: a.select, b: b.select, none, pickers: [a.row, b.row], names: null, pair: null };
+                return el('div', { className: 'analyze-controls' }, [a.row, b.row, none]);
+            }
             default:
                 return null;
         }
     }
 
     const controllers = {};
+    let compareUi = null;   // the Compare card's dropdowns (controlsFor('equivalence'))
     let seq = 0;
     let sweepUi = null;   // the sweep controls inside the Observable card (buildSweepBlock)
 
@@ -255,8 +277,45 @@
 
     /** The key of the parameter values a result is for; the swept parameter is left out for a sweep. */
     function keyFor(ctl) {
+        if (ctl.op === 'equivalence') return pairKey(ctl.pair);
         const sel = selection();
         return sel ? paramStore.valuesKey(sel.uri, sel.circuit, ctl.op === 'sweep' ? ctl.sweptName : undefined) : null;
+    }
+
+    /** The parameters of the two circuits of a Compare pair: [{ name, circuit }] (A's first, then B's new ones). */
+    function pairParameterNames(pair) {
+        const file = store.getActiveFile();
+        if (!pair || !file || !paramStore) return [];
+        const seen = new Set();
+        const out = [];
+        [pair.a, pair.b].forEach(circuit => paramStore.names(file.uri, circuit).forEach(name => {
+            if (!seen.has(name)) { seen.add(name); out.push({ name, circuit }); }
+        }));
+        return out;
+    }
+
+    /** `parameterValues` for a Compare run, or undefined: the same name gets one value (the selected circuit's, then A's, then B's). */
+    function pairValues(pair) {
+        const file = store.getActiveFile();
+        if (!file || !paramStore || !pair) return undefined;
+        const selected = store.getSelectedName();
+        const order = [selected, pair.a, pair.b].filter(Boolean);
+        const out = {};
+        order.forEach(circuit => {
+            if (circuit !== pair.a && circuit !== pair.b) return;   // the strip of a third circuit is none of our business
+            const values = paramStore.values(file.uri, circuit);
+            Object.keys(values).forEach(name => { if (!(name in out)) out[name] = values[name]; });
+        });
+        return Object.keys(out).length ? out : undefined;
+    }
+
+    /** The key of the values a Compare result is for; null when neither circuit has parameters. */
+    function pairKey(pair) {
+        const file = store.getActiveFile();
+        if (!pair || !file || !paramStore) return null;
+        const values = pairValues(pair);
+        if (!values) return null;
+        return JSON.stringify(pairParameterNames(pair).map(p => [p.name, values[p.name]]));
     }
 
     /** "Parameters changed. Run again" on every result that was computed with other values (never re-runs by itself). */
@@ -300,6 +359,10 @@
             }
             case 'sweep':
                 return collectSweep();
+            case 'equivalence': {
+                if (!compareUi || !compareUi.pair) return { error: 'Add a second circuit to compare.' };
+                return { params: { circuitA: compareUi.pair.a, circuitB: compareUi.pair.b } };
+            }
         }
         return { error: 'Unknown analysis.' };
     }
@@ -339,7 +402,8 @@
             hideValidation(ctl);
             params = collected.params;
         }
-        const values = currentValues();
+        ctl.pair = ctl.op === 'equivalence' ? { a: params.circuitA, b: params.circuitB } : null;
+        const values = ctl.op === 'equivalence' ? pairValues(ctl.pair) : currentValues();
         if (values) params.parameterValues = values;
 
         if (ctl.running && ctl.requestId) vscode.postMessage({ type: 'analyzeCancel', requestId: ctl.requestId });
@@ -398,12 +462,54 @@
             showPlaceholder(ctl);
         });
         syncSweepControls();
+        if (compareUi) compareUi.pair = null;   // A = the newly selected circuit again
+        syncCompare();
+    }
+
+    // ── Compare (inside its own card): the two dropdowns ──────────────────
+    /** Fills the dropdowns from the file's circuits; keeps the user's choice while both circuits still exist. */
+    function syncCompare() {
+        if (!compareUi || !Compare) return;
+        const names = store.getCircuitNames();
+        const key = names.join('\u0000');
+        const two = names.length >= 2;
+        compareUi.pickers.forEach(row => { row.hidden = !two; });
+        compareUi.none.hidden = two || !store.hasCircuits();
+        controllers.equivalence.results.hidden = !two;   // "Choose two circuits…" would contradict the hint above it
+        if (!two) {
+            compareUi.names = null;
+            compareUi.pair = null;
+            return;
+        }
+        const pair = (compareUi.pair && Compare.validPair(names, compareUi.pair.a, compareUi.pair.b))
+            || Compare.defaultPair(names, store.getSelectedName());
+        if (compareUi.names !== key) {
+            compareUi.names = key;
+            [compareUi.a, compareUi.b].forEach(select => select.replaceChildren(...names.map(n => el('option', { text: n, attrs: { value: n } }))));
+        }
+        compareUi.pair = pair;
+        compareUi.a.value = pair.a;
+        compareUi.b.value = pair.b;
+    }
+
+    /** A dropdown changed: the result on screen belongs to the old pair, so it goes. */
+    function onComparePick() {
+        const ctl = controllers.equivalence;
+        compareUi.pair = { a: compareUi.a.value, b: compareUi.b.value };
+        if (ctl.running && ctl.requestId) vscode.postMessage({ type: 'analyzeCancel', requestId: ctl.requestId });
+        finish(ctl);
+        hideValidation(ctl);
+        ctl.usedKey = null;
+        ctl.notice.hidden = true;
+        showPlaceholder(ctl);
     }
 
     /** Run buttons need at least one extracted circuit for the active file (spec §5 "Circuit Context"). */
     function updateAvailability() {
         const has = store.hasCircuits();
-        Object.values(controllers).forEach(ctl => { ctl.btn.disabled = !has || (ctl.running && !ctl.auto); });
+        Object.values(controllers).forEach(ctl => {
+            ctl.btn.disabled = !has || (ctl.running && !ctl.auto) || (ctl.op === 'equivalence' && !(compareUi && compareUi.pair));
+        });
         hint.hidden = has;
         if (!has) {
             const entry = store.getEntry();
@@ -450,7 +556,12 @@
     });
 
     document.addEventListener('circuitSelectionChanged', resetAll);
-    store.subscribe(() => { updateAvailability(); syncSweepControls(); });
+    store.subscribe(() => { syncCompare(); updateAvailability(); syncSweepControls(); });
+    if (compareUi) {
+        compareUi.a.addEventListener('change', onComparePick);
+        compareUi.b.addEventListener('change', onComparePick);
+    }
+    syncCompare();
     updateAvailability();
 
     // Slider moves: the heavy cards only show the notice; the sweep marker follows; the Observable
@@ -692,6 +803,13 @@
         return list.sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
     }
 
+    /** The self-check line under the Optimize table (V2 spec §9): behaviour preserved / changed / skipped. */
+    function selfCheckNode(selfCheck) {
+        const line = Compare ? Compare.selfCheckLine(selfCheck) : null;
+        if (!line) return null;
+        return el('div', { className: 'selfcheck-line is-' + line.kind, attrs: { role: 'status' } }, [icon(line.icon), el('span', { text: line.text })]);
+    }
+
     // ── Renderers (spec §5 "Result Rendering") ─────────────────────────────
     const RENDERERS = {
         simulate(target, r) {
@@ -797,6 +915,21 @@
             }
         },
 
+        equivalence(target, r) {
+            const view = Compare ? Compare.describe(r) : null;
+            if (!view) {
+                target.replaceChildren(note('The comparison returned a result that could not be displayed.'));
+                return;
+            }
+            target.replaceChildren(...[
+                el('div', { className: 'compare-result is-' + view.kind, attrs: { role: 'status' } }, [
+                    icon(view.icon), el('span', { text: view.headline }),
+                ]),
+                ...view.extra.map(line => el('div', { className: 'analyze-caption compare-extra', text: line })),
+                el('div', { className: 'analyze-caption', text: view.details }),
+            ]);
+        },
+
         optimize(target, r) {
             const before = r.before || {};
             const after = r.after || {};
@@ -808,6 +941,7 @@
             target.replaceChildren(...[
                 row('Depth', before.depth ?? '—', after.depth ?? '—'),
                 row('Gates', before.gates ?? '—', after.gates ?? '—'),
+                selfCheckNode(r.selfCheck),
                 Number(r.level) === 0 ? note('Level 0 applies no optimization') : null,
                 el('div', { className: 'analyze-caption', text: 'Basis ' + orderedBasis(r.basisGates).join(', ') + ' · compared with level 0' }),
             ].filter(Boolean));

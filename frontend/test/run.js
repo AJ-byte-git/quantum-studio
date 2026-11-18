@@ -1,6 +1,6 @@
 'use strict';
 /** Runs the stubbed unit tests: `npm run compile && node frontend/test/run.js`. */
-const files = ['diagnostics.test.js', 'monitor.test.js', 'inspector.test.js', 'inspector-controller.test.js', 'auth.test.js', 'auth-service.test.js', 'parameters.test.js'];
+const files = ['diagnostics.test.js', 'monitor.test.js', 'inspector.test.js', 'inspector-controller.test.js', 'auth.test.js', 'auth-service.test.js', 'parameters.test.js', 'compare.test.js'];
 (async () => {
     let failed = 0;
     for (const file of files) {

@@ -14,6 +14,9 @@
     --card-bg: var(--vscode-editor-background);
     --accent: var(--vscode-button-background);
     --accent-fg: var(--vscode-button-foreground);
+    /* Emphasised text on the page background (not on a button): --accent is the button fill, which is
+       black in High Contrast themes and vanishes on the black sidebar. The link colour is readable in all themes. */
+    --emphasis: var(--vscode-textLink-foreground);
     --accent-hover: var(--vscode-button-hoverBackground);
     --button-border: var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
     --focus: var(--vscode-focusBorder);
@@ -847,7 +850,7 @@ button { font-family: inherit; }
 
 .opt-row { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: 0.9em; padding: 3px 0; font-variant-numeric: tabular-nums; }
 .opt-label { color: var(--desc); min-width: 4em; }
-.opt-values { font-weight: 700; color: var(--accent); }
+.opt-values { font-weight: 700; color: var(--emphasis); }
 .opt-delta { color: var(--desc); }
 
 /* ── V2 F4: parameter strip, Observable card, sweep chart ──────────────── */
@@ -898,3 +901,20 @@ button { font-family: inherit; }
 .sweep-tip-text { fill: var(--fg); font-size: 10px; font-family: var(--vscode-editor-font-family, monospace); }
 .sweep-readout { font-size: 0.8em; min-height: 1.4em; margin-top: 4px; font-variant-numeric: tabular-nums; font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
 .sweep-summary { margin-top: 4px; }
+
+/* ── V2 F6: Compare card and the Optimize self-check line ───────────────── */
+.compare-result,
+.selfcheck-line { display: flex; align-items: flex-start; gap: 6px; line-height: 1.4; min-width: 0; }
+.compare-result { font-size: 0.95em; font-weight: 600; margin-top: 2px; }
+.selfcheck-line { font-size: 0.85em; margin-top: 8px; }
+.compare-result .codicon,
+.selfcheck-line .codicon { font-size: 14px; flex-shrink: 0; margin-top: 1px; }
+.compare-result span,
+.selfcheck-line span { min-width: 0; overflow-wrap: anywhere; }
+.compare-result.is-ok,
+.selfcheck-line.is-ok { color: var(--success); }
+.compare-result.is-bad,
+.selfcheck-line.is-bad { color: var(--error); }
+.selfcheck-line.is-skipped { color: var(--desc); }
+.cmp-none { margin-top: 0; }
+.compare-extra { margin-top: 4px; }

@@ -8,6 +8,7 @@
      window.circuitStore.getSelectedName()     → selected circuit name or null
      window.circuitStore.getSelectedCircuit()  → CircuitMetadata or null
      window.circuitStore.hasCircuits()         → true once the active file has ≥1 extracted circuit
+     window.circuitStore.getCircuitNames()     → the active file's circuit names, in file order (Compare card, V2-F6)
      window.circuitStore.select(name)          → change the shared selection
      window.circuitStore.mountSelector(el)     → render the shared selector into el (shown when >1 circuit)
      window.circuitStore.subscribe(fn)         → fn(state) after every render; returns unsubscribe
@@ -786,6 +787,7 @@
         getSelectedName: () => selectedName(activeUri()),
         getSelectedCircuit: () => selectedCircuit(activeUri()),
         hasCircuits: () => { const e = activeEntry(); return !!e && e.circuits.length > 0; },
+        getCircuitNames: () => { const e = activeEntry(); return e ? e.circuits.map(c => c.name) : []; },
         select: selectCircuit,
         mountSelector: slot => { if (slot) { selectorSlots.add(slot); renderSelector(slot); } },
         subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn); },

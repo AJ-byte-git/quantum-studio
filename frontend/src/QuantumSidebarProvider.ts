@@ -1659,6 +1659,7 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
   <script src="${mediaJs('params-model.js')}"></script>
   <script src="${mediaJs('observable-parser.js')}"></script>
   <script src="${mediaJs('sweep-chart.js')}"></script>
+  <script src="${mediaJs('compare-model.js')}"></script>
   <script src="${mediaJs('param-strip.js')}"></script>
   <script src="${mediaJs('analyze.js')}"></script>
   <script src="${mediaJs('inspector-model.js')}"></script>
