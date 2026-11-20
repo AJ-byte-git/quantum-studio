@@ -22,6 +22,14 @@
    "Parameters changed. Run again" (never a re-run: it is a heavy op).
    Optimize shows the runner's `selfCheck` under its table.
 
+   Target (V2 spec §8, "F5"): a `Target` dropdown at the very top: Ideal simulator (default) or one of
+   the fake IBM devices (target-model.js, window.targetStore; the extension remembers the choice per
+   workspace). It applies to Simulation (the device histogram next to the ideal one), Noise (its "Device
+   noise" model) and Optimize (real routing: SWAPs, native gates, layout, the map). Each device result opens
+   with a plain-language line and Learn links, then the numbers, the map (device-map.js) and a Details
+   expander. Statevector, Observable (and its sweep) and Compare stay ideal and say so. A result computed for
+   another target shows "Target changed. Run again" (never a re-run by itself).
+
    Security: circuit names, error messages and every result value come from
    the user's code or the server. They are only ever inserted with
    textContent; the static card markup below contains no such data.
@@ -45,6 +53,7 @@
     const RUNNER_HINT = 'docker compose --profile qiskit up -d qiskit-runner';
     const MINUS = '−';
     const BASIS_ORDER = ['rz', 'sx', 'x', 'cx'];
+    const GATE_RANK = ['rz', 'sx', 'x', 'cx', 'ecr', 'cz', 'id'];   // how a basis is listed: the one-qubit gates, then the chip's two-qubit gate
     const DEFAULT_SWEEP_POINTS = 25;   // V2 spec §7
     const MAX_SWEEP_POINTS = 50;
     const VALIDATE_AFTER_MS = 300;     // live check of the observable text while typing
@@ -54,6 +63,10 @@
     const Observable = window.ObservableParser;
     const Chart = window.SweepChart;
     const Compare = window.CompareModel;
+    const Target = window.TargetModel;
+    const targets = window.targetStore;
+    const DeviceMap = window.DeviceMap;
+    const TARGET_CHANGED = 'Target changed. Run again';
 
     const NOISE_MODELS = [
         ['depolarizing', 'Depolarizing'],
@@ -61,6 +74,7 @@
         ['phase_flip', 'Phase Flip'],
         ['thermal_relaxation', 'Thermal Relaxation'],
         ['readout', 'Readout Error'],
+        ['device', 'Device noise'],   // V2-F5: the chip's measured errors; offered while a device is the target
     ];
 
     const CARDS = [
@@ -112,14 +126,15 @@
                 ]);
             case 'noise': {
                 const select = el('select', { className: 'select', attrs: { id: 'an-noise-model' } });
-                NOISE_MODELS.forEach(([value, label]) => select.appendChild(el('option', { text: label, attrs: { value } })));
+                NOISE_MODELS.forEach(([value, label]) => {
+                    const option = el('option', { text: label, attrs: { value } });
+                    if (value === 'device') { option.hidden = true; option.disabled = true; noiseDeviceOption = option; }   // until a device is the target
+                    select.appendChild(option);
+                });
                 select.value = 'depolarizing';
-                return el('div', { className: 'analyze-controls' }, [
-                    el('label', { className: 'control-row' }, [
-                        el('span', { className: 'control-label', text: 'Model' }),
-                        select,
-                    ]),
-                    el('label', { className: 'control-row' }, [
+                const deviceHint = el('div', { className: 'analyze-caption noise-device-hint', attrs: { id: 'an-noise-hint' } });
+                deviceHint.hidden = true;
+                const pRow = el('label', { className: 'control-row', attrs: { id: 'an-noise-p-row' } }, [
                         el('span', { className: 'control-label', text: 'p =' }),
                         el('span', { className: 'slider-row' }, [
                             el('span', { className: 'slider-value', text: '0.010', attrs: { id: 'an-noise-p-value' } }),
@@ -130,7 +145,14 @@
                                 },
                             }),
                         ]),
+                    ]);
+                return el('div', { className: 'analyze-controls' }, [
+                    el('label', { className: 'control-row' }, [
+                        el('span', { className: 'control-label', text: 'Model' }),
+                        select,
                     ]),
+                    pRow,
+                    deviceHint,
                 ]);
             }
             case 'optimize': {
@@ -181,14 +203,17 @@
     }
 
     const controllers = {};
+    let noiseDeviceOption = null;   // the Noise card's "Device noise" <option> (shown while a device is the target)
     let compareUi = null;   // the Compare card's dropdowns (controlsFor('equivalence'))
     let seq = 0;
     let sweepUi = null;   // the sweep controls inside the Observable card (buildSweepBlock)
 
+    const targetSlot = el('div', { className: 'analyze-target' });
     const selectorSlot = el('div', { className: 'analyze-selector' });
     const paramsSlot = el('div', { className: 'analyze-params' });
     const hint = el('div', { className: 'analyze-hint', attrs: { 'aria-live': 'polite' } });
-    root.append(selectorSlot, paramsSlot, hint);
+    root.append(targetSlot, selectorSlot, paramsSlot, hint);
+    const idealNotes = [];   // the "Ideal simulation; the target applies to…" line of each card that stays ideal
 
     /** The run button, Cancel, inline validation, "Parameters changed" notice and result area of one op. */
     function makeController(def) {
@@ -226,6 +251,12 @@
     CARDS.forEach(card => {
         const ctl = makeController(card);
         const parts = [el('h2', { text: card.title }), controlsFor(card.op), ctl.actions, ctl.validation, ctl.notice, ctl.results];
+        if (Target && !Target.appliesTo(card.op)) {
+            const idealNote = el('div', { className: 'analyze-caption target-ideal-note', text: Target.IDEAL_NOTE });
+            idealNote.hidden = true;
+            idealNotes.push(idealNote);
+            parts.splice(1, 0, idealNote);   // right under the title
+        }
         if (card.op === 'observable') parts.push(buildSweepBlock());
         root.appendChild(el('section', { className: 'card analyze-card', attrs: { 'data-op': card.op } }, parts));
     });
@@ -238,6 +269,102 @@
     shotsInput.addEventListener('input', () => hideValidation(controllers.simulate));
     shotsInput.addEventListener('keydown', e => { if (e.key === 'Enter') run(controllers.simulate); });
     pSlider.addEventListener('input', () => { pValue.textContent = Number(pSlider.value).toFixed(3); });
+
+    // ── Target (V2 spec §8) ────────────────────────────────────────────────
+    const noiseSelect = document.getElementById('an-noise-model');
+    const noiseHint = document.getElementById('an-noise-hint');
+    const noisePRow = document.getElementById('an-noise-p-row');
+    let targetUi = null;   // the Target dropdown and its caption (buildTargetSelector)
+
+    /** The current target ({ type: 'ideal' } when the Target switch is missing). */
+    function currentTarget() {
+        return targets ? targets.selected() : { type: 'ideal' };
+    }
+
+    function buildTargetSelector() {
+        if (!Target || !targets) return;
+        const select = el('select', { className: 'select', attrs: { id: 'an-target', 'aria-label': 'Target' } });
+        const caption = el('div', { className: 'analyze-caption target-caption', attrs: { id: 'an-target-caption', 'aria-live': 'polite' } });
+        const retry = el('button', { className: 'link-btn target-retry', text: 'Retry', attrs: { type: 'button' } });
+        retry.hidden = true;
+        targetSlot.append(
+            el('label', { className: 'control-row target-row' }, [el('span', { className: 'control-label', text: 'Target' }), select]),
+            caption, retry);
+        targetUi = { select, caption, retry };
+        select.addEventListener('change', () => {
+            if (!targets.select(Target.fromValue(select.value))) syncTargetUi();
+        });
+        retry.addEventListener('click', requestDevices);
+        targets.onPersist(t => vscode.postMessage({ type: 'targetSave', target: t }));
+        targets.onChange(() => { syncTargetUi(); syncNoiseControls(); syncIdealNotes(); refreshNotices(); });
+        syncTargetUi();
+    }
+
+    function requestDevices() {
+        if (!targetUi) return;
+        targetUi.caption.textContent = 'Loading devices…';
+        targetUi.retry.hidden = true;
+        vscode.postMessage({ type: 'devicesFetch' });
+    }
+
+    /** The dropdown lists Ideal and the devices the backend sent; the caption says what is selected or what failed. */
+    function syncTargetUi() {
+        if (!targetUi) return;
+        const devices = targets.devices() || [];
+        const wanted = Target.valueOf(targets.selected());
+        const key = devices.map(d => d.name + ':' + d.numQubits).join('|');
+        if (targetUi.key !== key) {
+            targetUi.key = key;
+            const options = [el('option', { text: 'Ideal simulator', attrs: { value: 'ideal' } })];
+            devices.forEach(d => options.push(el('option', { text: Target.deviceLabel(d), attrs: { value: Target.valueOf({ type: 'device', name: d.name }) } })));
+            targetUi.select.replaceChildren(...options);
+        }
+        targetUi.select.value = wanted;
+        const info = targets.deviceInfo();
+        let text = '';
+        if (targets.error()) text = 'Devices unavailable: ' + targets.error();
+        else if (targets.devices() === null) text = 'Loading devices…';
+        else if (info) {
+            text = 'A saved copy of the chip' + (info.snapshotDate ? ' (snapshot ' + info.snapshotDate + ')' : '')
+                + ': its connections, gates and measured errors. Not live hardware.';
+        }
+        targetUi.caption.textContent = text;
+        targetUi.caption.hidden = !text;
+        targetUi.retry.hidden = !targets.error();
+    }
+
+    /** "Ideal simulation; the target applies to Simulation, Noise and Optimize" on the cards that stay ideal. */
+    function syncIdealNotes() {
+        const device = !!targets && targets.isDevice();
+        idealNotes.forEach(note => { note.hidden = !device; });
+    }
+
+    /**
+     * The Noise card: "Device noise" is offered (and chosen) while a device is the target; its errors are
+     * measured, so p goes away. The other models ignore the target and say so.
+     */
+    function syncNoiseControls(opts) {
+        const device = !!targets && targets.isDevice();
+        if (noiseDeviceOption) { noiseDeviceOption.hidden = !device; noiseDeviceOption.disabled = !device; }
+        if (device && opts && opts.justSelected) noiseSelect.value = 'device';
+        if (!device && noiseSelect.value === 'device') noiseSelect.value = 'depolarizing';
+        const usesDevice = device && noiseSelect.value === 'device';
+        noisePRow.hidden = usesDevice;
+        const info = device ? targets.selected().name : '';
+        noiseHint.hidden = !device;
+        noiseHint.textContent = usesDevice
+            ? 'The measured errors of ' + info + ' (readout, gates, T1/T2); no p needed.'
+            : (device ? 'This model ignores the target. Choose Device noise to use the measured errors of ' + info + '.' : '');
+    }
+    noiseSelect.addEventListener('change', () => { syncNoiseControls(); refreshNotices(); });   // the result may no longer be for this model
+    let wasDevice = false;
+    if (targets) targets.onChange(t => {
+        const device = t.type === 'device';
+        if (device && !wasDevice) syncNoiseControls({ justSelected: true });
+        wasDevice = device;
+    });
+    buildTargetSelector();
+    syncIdealNotes();
 
     // ── Observable: instant client-side check, Enter computes ──────────────
     let validateTimer = null;
@@ -322,7 +449,12 @@
     function refreshNotices() {
         NOTICE_OPS.forEach(op => {
             const ctl = controllers[op];
-            ctl.notice.hidden = !(ctl.usedKey !== null && keyFor(ctl) !== ctl.usedKey);
+            const paramsChanged = ctl.usedKey !== null && keyFor(ctl) !== ctl.usedKey;
+            // `usedTarget` is set while a result is on screen (usedKey is null for a circuit without parameters).
+            const targetChanged = !paramsChanged && !!Target && ctl.usedTarget !== undefined
+                && ctl.usedTarget !== Target.targetKey(op, currentTarget(), noiseSelect.value);
+            ctl.notice.textContent = targetChanged ? TARGET_CHANGED : PARAMS_CHANGED;
+            ctl.notice.hidden = !(paramsChanged || targetChanged);
         });
     }
 
@@ -336,12 +468,18 @@
                 if (!/^\d+$/.test(raw) || n < MIN_SHOTS || n > MAX_SHOTS) {
                     return { error: 'Shots must be a whole number from 1 to 100,000.' };
                 }
+                const tooMany = Target && Target.checkShots(n, currentTarget());
+                if (tooMany) return { error: tooMany };
                 return { params: { shots: n } };
             }
             case 'statevector':
                 return { params: {} };
             case 'noise': {
                 const model = document.getElementById('an-noise-model').value;
+                if (model === 'device') {   // the chip's measured errors: no p
+                    if (!targets || !targets.isDevice()) return { error: 'Choose a device as the target to use Device noise.' };
+                    return { params: { model, shots: NOISE_SHOTS } };
+                }
                 const p = Math.round(Number(pSlider.value) * 1000) / 1000;
                 if (!NOISE_MODELS.some(m => m[0] === model) || !(p >= 0 && p <= 0.2)) {
                     return { error: 'Choose a noise model and a p value from 0.000 to 0.200.' };
@@ -405,6 +543,10 @@
         ctl.pair = ctl.op === 'equivalence' ? { a: params.circuitA, b: params.circuitB } : null;
         const values = ctl.op === 'equivalence' ? pairValues(ctl.pair) : currentValues();
         if (values) params.parameterValues = values;
+        // The Target applies to Simulation, Optimize and Noise's Device model only (V2 spec §8).
+        const target = Target ? Target.requestTarget(ctl.op, currentTarget(), params.model) : undefined;
+        if (target) params.target = target;
+        ctl.runTarget = Target ? Target.targetKey(ctl.op, currentTarget(), params.model) : '';
 
         if (ctl.running && ctl.requestId) vscode.postMessage({ type: 'analyzeCancel', requestId: ctl.requestId });
         ctl.running = true;
@@ -417,6 +559,7 @@
             ctl.results.replaceChildren();
             ctl.chart = null;
             ctl.usedKey = null;
+            ctl.usedTarget = undefined;
             ctl.notice.hidden = true;
             ctl.label.textContent = 'Running…';
             ctl.spinner.hidden = false;
@@ -455,6 +598,7 @@
             finish(ctl);
             hideValidation(ctl);
             ctl.usedKey = null;
+            ctl.usedTarget = undefined;
             ctl.notice.hidden = true;
             ctl.computed = null;
             ctl.chart = null;
@@ -500,6 +644,7 @@
         finish(ctl);
         hideValidation(ctl);
         ctl.usedKey = null;
+            ctl.usedTarget = undefined;
         ctl.notice.hidden = true;
         showPlaceholder(ctl);
     }
@@ -520,6 +665,27 @@
         }
     }
 
+    // ── Messages from the extension: the Target switch ─────────────────────
+    //   extension → webview  devicesResult { ok, devices | error }   answer to devicesFetch (GET /devices)
+    //                        targetState { target }                  the target remembered for this workspace
+    //   webview → extension  devicesFetch {}, targetSave { target }
+    window.addEventListener('message', event => {
+        const msg = event.data;
+        if (!msg || !targets) return;
+        if (msg.type === 'devicesResult') {
+            if (msg.ok) targets.setDevices(msg.devices); else targets.setDevicesError(msg.error);
+        } else if (msg.type === 'targetState') {
+            targets.load(msg.target);
+        }
+    });
+    if (targets) {
+        requestDevices();
+        // Not signed in, or the backend was down: look again when Analyze is shown.
+        document.addEventListener('tabChanged', e => {
+            if (e && e.detail && e.detail.viewId === 'analyze' && targets.error()) requestDevices();
+        });
+    }
+
     // ── Messages from the extension (handoff §6.6) ─────────────────────────
     window.addEventListener('message', event => {
         const msg = event.data;
@@ -530,12 +696,14 @@
         finish(ctl);
         if (msg.type === 'analyzeCancelled') {
             ctl.usedKey = null;
+            ctl.usedTarget = undefined;
             ctl.notice.hidden = true;
             ctl.results.replaceChildren(el('div', { className: 'analyze-placeholder' }, [icon('debug-stop'), el('span', { text: ' Cancelled.' })]));
             return;
         }
         if (!msg.ok) {
             ctl.usedKey = null;
+            ctl.usedTarget = undefined;
             ctl.notice.hidden = true;
             renderError(ctl, msg.error, msg.code);
             return;
@@ -543,6 +711,7 @@
         try {
             RENDERERS[ctl.op](ctl.results, msg.result || {}, ctl);
             ctl.usedKey = ctl.runKey;
+            ctl.usedTarget = ctl.runTarget;
             if (ctl.op === 'observable') {
                 ctl.computed = ctl.runCircuit;           // from now on the value follows the sliders
                 ctl.computedParams = ctl.runParams;
@@ -551,6 +720,7 @@
         } catch (err) {
             console.error('Analyze render failed', err);
             ctl.usedKey = null;
+            ctl.usedTarget = undefined;
             renderError(ctl, 'The analysis returned a result that could not be displayed.', 'INVALID_RESPONSE');
         }
     });
@@ -799,7 +969,7 @@
 
     function orderedBasis(gates) {
         const list = Array.isArray(gates) ? gates.slice() : BASIS_ORDER.slice();
-        const rank = g => { const i = BASIS_ORDER.indexOf(g); return i < 0 ? BASIS_ORDER.length : i; };
+        const rank = g => { const i = GATE_RANK.indexOf(g); return i < 0 ? GATE_RANK.length : i; };
         return list.sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
     }
 
@@ -810,11 +980,75 @@
         return el('div', { className: 'selfcheck-line is-' + line.kind, attrs: { role: 'status' } }, [icon(line.icon), el('span', { text: line.text })]);
     }
 
+    // ── Device results (V2 spec §8): explain first, details on demand ──────
+    /** "Learn: NISQ devices · Noise & decoherence": opens the lessons hardware/nisq.md and hardware/noise.md. */
+    function learnLinks() {
+        const row = el('div', { className: 'analyze-caption device-links' }, [el('span', { text: 'Learn: ' })]);
+        Target.LESSONS.forEach((lesson, i) => {
+            if (i) row.appendChild(el('span', { text: ' · ' }));
+            const link = el('button', { className: 'link-btn', text: lesson.title, attrs: { type: 'button' } });
+            link.addEventListener('click', () => {
+                if (window.switchTab) window.switchTab('learn');
+                vscode.postMessage({ type: 'openLesson', id: lesson.id, domainId: lesson.domainId });
+            });
+            row.appendChild(link);
+        });
+        return row;
+    }
+
+    /** The plain-language line and the Learn links: what a device result opens with. */
+    function deviceIntro(r) {
+        const summary = Target.summarize(r.device);
+        return [
+            summary ? el('div', { className: 'device-summary is-' + summary.kind, text: summary.headline, attrs: { role: 'status' } }) : null,
+            learnLinks(),
+        ].filter(Boolean);
+    }
+
+    /** The "Details" expander: layout, native gates, errors of the connections used, the snapshot. */
+    function detailsNode(details) {
+        const sections = Target.detailsModel(details);
+        if (!sections.length) return null;
+        const body = [el('summary', { text: 'Details' })];
+        sections.forEach(section => {
+            body.push(el('h3', { className: 'analyze-subtitle device-details-title', text: section.title }));
+            section.rows.forEach(row => body.push(el('div', { className: 'device-row', text: row })));
+        });
+        return el('details', { className: 'device-details' }, body);
+    }
+
+    /** The map and the Details expander: what a device result ends with. */
+    function deviceOutro(r) {
+        const nodes = [];
+        if (DeviceMap && r.map && Array.isArray(r.map.qubits) && r.device) {
+            nodes.push(DeviceMap.create(document, { map: r.map, name: r.device.name }).root);
+        }
+        nodes.push(detailsNode(r.details));
+        return nodes.filter(Boolean);
+    }
+
+    /** "Layout: q0→112 · q1→126 · …": which chip qubit each of the program's qubits sits on. */
+    function layoutLine(device) {
+        const layout = Array.isArray(device.layout) ? device.layout : [];
+        if (!layout.length) return null;
+        const shown = layout.slice(0, 6).map((p, i) => 'q' + i + '→' + p);
+        return 'Layout: ' + shown.join(' · ') + (layout.length > shown.length ? ' · …' : '');
+    }
+
+    /** "Gates on the chip: ecr 12 · rz 30": the native gates the routed circuit uses (barriers left out). */
+    function nativeCountsLine(device) {
+        const ops = device.nativeOps || {};
+        const names = Object.keys(ops).filter(k => k !== 'barrier' && Number(ops[k]) > 0)
+            .sort((a, b) => (ops[b] - ops[a]) || (a < b ? -1 : 1));
+        return names.length ? 'Gates on the chip: ' + names.map(k => k + ' ' + ops[k]).join(' · ') : null;
+    }
+
     // ── Renderers (spec §5 "Result Rendering") ─────────────────────────────
     const RENDERERS = {
         simulate(target, r) {
             const counts = r.counts || {};
             const shots = Number(r.shots) || Object.values(counts).reduce((a, b) => a + b, 0);
+            if (r.deviceCounts && r.device && Target) return renderDeviceSimulation(target, r, counts, shots);
             const { keys, more } = limitOutcomes(counts, r.numClbits);
             const max = maxOf(keys, counts);
             const rows = keys.map(k => ({
@@ -856,6 +1090,7 @@
             const ideal = r.ideal || {};
             const noisy = r.noisy || {};
             const shots = Number(r.shots) || NOISE_SHOTS;
+            const onDevice = r.model === 'device' && !!r.device && !!Target;
             const { keys, more } = limitOutcomes(ideal, null, noisy);
             const max = maxOf(keys, ideal, noisy);
             const rows = keys.map(k => ({
@@ -867,15 +1102,19 @@
             }));
             const legend = el('div', { className: 'bar-legend' }, [
                 el('span', { className: 'legend-swatch muted' }), el('span', { text: 'Ideal' }),
-                el('span', { className: 'legend-swatch' }), el('span', { text: 'Noisy' }),
+                el('span', { className: 'legend-swatch' }), el('span', { text: onDevice ? r.device.name : 'Noisy' }),
             ]);
             const fidelity = Number(r.hellingerFidelity);
+            const wrong = onDevice ? Target.outcomeLine(ideal, noisy) : null;
             target.replaceChildren(...[
+                ...(onDevice ? deviceIntro(r) : []),
                 legend,
                 renderBars(rows),
                 moreLine(more),
                 el('div', { className: 'analyze-summary', text: 'Hellinger fidelity ' + (Number.isFinite(fidelity) ? fidelity.toFixed(3) : '—') }),
+                wrong ? el('div', { className: 'analyze-caption', text: wrong }) : null,
                 r.measurementsAdded ? note('No measurements in circuit — measured all qubits.') : null,
+                ...(onDevice ? deviceOutro(r) : []),
             ].filter(Boolean));
         },
 
@@ -933,6 +1172,7 @@
         optimize(target, r) {
             const before = r.before || {};
             const after = r.after || {};
+            if (r.device && Target) return renderDeviceOptimize(target, r, before, after);
             const row = (name, b, a) => el('div', { className: 'opt-row' }, [
                 el('span', { className: 'opt-label', text: name }),
                 el('span', { className: 'opt-values', text: b + ' → ' + a }),
@@ -947,4 +1187,62 @@
             ].filter(Boolean));
         },
     };
+
+    /** Simulation on a device: the device histogram next to the ideal one, and how alike they are. */
+    function renderDeviceSimulation(target, r, counts, shots) {
+        const device = r.deviceCounts || {};
+        const { keys, more } = limitOutcomes(counts, r.numClbits, device);
+        const max = maxOf(keys, counts, device);
+        const rows = keys.map(k => ({
+            label: k,
+            bars: [
+                { fraction: max ? (counts[k] || 0) / max : 0, text: formatPercent(counts[k] || 0, shots), muted: true },
+                { fraction: max ? (device[k] || 0) / max : 0, text: formatPercent(device[k] || 0, shots), muted: false },
+            ],
+        }));
+        const legend = el('div', { className: 'bar-legend' }, [
+            el('span', { className: 'legend-swatch muted' }), el('span', { text: 'Ideal' }),
+            el('span', { className: 'legend-swatch' }), el('span', { text: r.device.name }),
+        ]);
+        const fidelity = Number(r.hellingerFidelity);
+        const wrong = Target.outcomeLine(counts, device);
+        target.replaceChildren(...[
+            ...deviceIntro(r),
+            legend,
+            renderBars(rows),
+            moreLine(more),
+            el('div', { className: 'analyze-caption', text: 'Bit order: qₙ₋₁…q₀ (Qiskit)' }),
+            el('div', { className: 'analyze-summary', text: 'Hellinger fidelity ' + (Number.isFinite(fidelity) ? fidelity.toFixed(3) : '—') }),
+            wrong ? el('div', { className: 'analyze-caption', text: wrong }) : null,
+            r.measurementsAdded ? note('No measurements in circuit — measured all qubits.') : null,
+            ...deviceOutro(r),
+        ].filter(Boolean));
+    }
+
+    /** Optimize on a device: real routing. Depth and gates from all-to-all to the chip, the SWAPs, the layout. */
+    function renderDeviceOptimize(target, r, before, after) {
+        const device = r.device;
+        const row = (name, b, a) => el('div', { className: 'opt-row' }, [
+            el('span', { className: 'opt-label', text: name }),
+            el('span', { className: 'opt-values', text: b + ' → ' + a }),
+            el('span', { className: 'opt-delta', text: '(' + formatDelta(Number(b), Number(a)) + ')' }),
+        ]);
+        const swaps = Number(device.swaps) || 0;
+        const layout = layoutLine(device);
+        const counts = nativeCountsLine(device);
+        target.replaceChildren(...[
+            ...deviceIntro(r),
+            row('Depth', before.depth ?? '—', after.depth ?? '—'),
+            row('Gates', before.gates ?? '—', after.gates ?? '—'),
+            el('div', { className: 'opt-row' }, [
+                el('span', { className: 'opt-label', text: 'SWAPs added' }),
+                el('span', { className: 'opt-values', text: String(swaps) }),
+            ]),
+            selfCheckNode(r.selfCheck),
+            layout ? el('div', { className: 'analyze-caption', text: layout }) : null,
+            counts ? el('div', { className: 'analyze-caption', text: counts }) : null,
+            el('div', { className: 'analyze-caption', text: 'Basis ' + orderedBasis(r.basisGates).join(', ') + ' · all qubits connected → ' + device.name }),
+            ...deviceOutro(r),
+        ].filter(Boolean));
+    }
 })();

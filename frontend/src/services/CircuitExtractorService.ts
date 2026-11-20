@@ -151,6 +151,24 @@ export interface InspectResult {
     stoppedAt: { index: number; name: string; line: number | null; reason: string } | null;
 }
 
+/** One entry of `GET /api/circuit/devices` (V2 spec §8): a fake IBM device, a local snapshot of a real chip. */
+export interface DeviceInfo {
+    name: string;
+    numQubits: number;
+    nativeGates?: string[];
+    twoQubitGate?: string | null;
+    snapshotDate?: string | null;
+    family?: string | null;
+}
+
+export interface DevicesResult {
+    success: boolean;
+    devices?: DeviceInfo[];
+    error?: string;
+    code?: string;
+    cancelled?: boolean;
+}
+
 export interface AnalyzeMeta {
     elapsedMs: number;
     qiskit: string;
@@ -247,16 +265,32 @@ export class CircuitExtractorService {
         return { success: true, circuit: data.circuit, result: data.result, meta: data.meta };
     }
 
+    /** `GET /api/circuit/devices` (V2 spec §8): the curated fake IBM devices. The first call starts the runner's device lane (~2 s). */
+    async devices(signal?: AbortSignal): Promise<DevicesResult> {
+        const out = await this.postJson<{ success?: boolean; devices?: unknown }>('/api/circuit/devices', undefined, { signal, timeoutMs: ANALYZE_TIMEOUT_MS, method: 'GET' });
+        if (out.kind === 'cancelled') {
+            return { success: false, cancelled: true };
+        }
+        if (out.kind === 'error') {
+            return { success: false, error: out.error, code: out.code };
+        }
+        const list = out.data && Array.isArray(out.data.devices) ? out.data.devices : undefined;
+        if (!list) {
+            return { success: false, error: 'Unexpected response from the devices endpoint.', code: CLIENT_ERROR_CODES.invalidResponse };
+        }
+        return { success: true, devices: list as DeviceInfo[] };
+    }
+
     // ── Transport ─────────────────────────────────────────────────────────────
 
     /**
-     * POSTs JSON to the backend. Never throws: returns `ok`, `cancelled` (the
-     * caller's signal fired) or `error` (HTTP error envelope, timeout, network).
+     * POSTs JSON to the backend (or, with `method: 'GET'`, just GETs it). Never throws: returns `ok`,
+     * `cancelled` (the caller's signal fired) or `error` (HTTP error envelope, timeout, network).
      */
     private async postJson<T>(
         urlPath: string,
         body: unknown,
-        { signal, timeoutMs }: { signal?: AbortSignal; timeoutMs: number }
+        { signal, timeoutMs, method = 'POST' }: { signal?: AbortSignal; timeoutMs: number; method?: 'POST' | 'GET' }
     ): Promise<PostOutcome<T>> {
         if (signal?.aborted) {
             return { kind: 'cancelled' };
@@ -267,15 +301,17 @@ export class CircuitExtractorService {
 
         try {
             // authFetch refreshes an expiring token and retries once after a 401/403.
-            const res = await authFetch(urlPath, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                },
-                body: JSON.stringify(body),
-                signal: combined,
-            });
+            const res = await authFetch(urlPath, method === 'GET'
+                ? { method, headers: { 'Accept': 'application/json' }, signal: combined }
+                : {
+                    method,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                    },
+                    body: JSON.stringify(body),
+                    signal: combined,
+                });
 
             const text = await res.text();
             let parsed: any;
