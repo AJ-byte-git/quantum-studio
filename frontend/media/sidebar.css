@@ -185,7 +185,8 @@ button { font-family: inherit; }
     background: none;
     border: none;
     padding: 0;
-    color: var(--accent);
+    /* --emphasis, not --accent: --accent is the button fill, which is black on the black sidebar in High Contrast. */
+    color: var(--emphasis);
     font-weight: 700;
     font-size: inherit;
     cursor: pointer;
@@ -930,10 +931,6 @@ button { font-family: inherit; }
 .target-retry { margin-top: 4px; font-size: 0.8em; }
 .target-ideal-note { margin: 0 0 8px; }
 .noise-device-hint { margin-top: 0; }
-/* --accent is the button fill (black in High Contrast): link text on the page background uses --emphasis. */
-.target-retry,
-.device-links .link-btn,
-.dmap-toggle { color: var(--emphasis); }
 .device-summary {
     font-size: 0.9em; line-height: 1.4; margin: 0 0 6px; padding: 6px 8px; min-width: 0; overflow-wrap: anywhere;
     border-left: 3px solid var(--info); background: color-mix(in srgb, var(--info) 10%, transparent);
