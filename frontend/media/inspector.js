@@ -281,7 +281,15 @@
         stepBtn.classList.toggle('is-on', step);
         stepBtn.disabled = !step && !store.hasCircuits();
         stepBtn.title = stepBtn.disabled ? 'Step mode needs an extracted circuit' : 'Step through the circuit one instruction at a time';
+        renderTargetNote(step);
     }
+
+    /** V2-F5: Step mode is always an ideal simulation; say so while a device is the Analyze target. */
+    function renderTargetNote(step) {
+        const note = $('inspector-target-note');
+        if (note) note.hidden = !(step && window.targetStore && window.targetStore.isDevice());
+    }
+    if (window.targetStore) window.targetStore.onChange(() => renderToggle(activeUri() ? stateFor(activeUri()) : null));
 
     // ── Scrubber ───────────────────────────────────────────────────────────
     if (prevBtn) prevBtn.addEventListener('click', () => go(stateFor(activeUri()).current - 1));

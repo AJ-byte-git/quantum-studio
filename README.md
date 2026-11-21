@@ -69,6 +69,7 @@ Five cards that run on the selected circuit:
 - **Optimize**: transpile at optimization level 0–3 and see what changed, with an automatic check that the behaviour is preserved
 - **Observable**: the exact expectation value ⟨O⟩ of a Pauli observable (`ZZ`, `0.5*XX + 0.5*ZI`, or `Z0 Z1`), and a sweep chart of ⟨O⟩ against one parameter
 - **Compare**: pick two circuits from the file and see whether they do the same thing (up to global phase, ≤ 10 qubits), or how far apart they are
+- **Target**: a dropdown at the top of Analyze. **Ideal simulator** is the default; pick a **fake IBM device** to see how a circuit fares on real hardware: the SWAPs it needs, how much deeper it gets, how much noisier. Simulation shows the device's result next to the ideal one, Noise gains a **Device noise** model, and Optimize routes the circuit onto the chip (SWAPs, layout, native gates) with a map of the qubits in use. A plain-language summary comes first, with links to the Learn lessons; **Details** shows the layout, the measured errors and the snapshot date. Fake devices are **local snapshots of real chips**: **no IBM account, no network, no cost**, and not live hardware. Device runs are limited to 10 qubits (Optimize 15), 14 qubits after routing and 2,000 shots; Statevector, Observable and Compare stay ideal
 
 Long runs show a **Cancel** link.
 
@@ -159,6 +160,8 @@ quantum-studio/ (VS Code Extension - TypeScript)
 │   │   ├── param-strip.js              # Parameter strip (+ params-model.js)
 │   │   ├── observable-parser.js        # Observable syntax check
 │   │   ├── compare-model.js            # Compare result and self-check wording
+│   │   ├── target-model.js             # Target switch: devices, wording, map geometry
+│   │   ├── device-map.js               # device map (SVG)
 │   │   ├── sweep-chart.js              # Sweep chart (SVG)
 │   │   ├── inspector.js                # Canvas Step mode (+ inspector-model.js)
 │   │   ├── bloch-view.js               # 3D Bloch spheres (Three.js)
@@ -334,6 +337,8 @@ quantum-studio/
 │       ├── param-strip.js
 │       ├── observable-parser.js
 │       ├── compare-model.js
+│       ├── target-model.js
+│       ├── device-map.js
 │       ├── sweep-chart.js
 │       ├── inspector-model.js
 │       ├── inspector.js
@@ -363,6 +368,7 @@ The extension connects to `quantum-studio-backend` via HTTP:
 | `/api/auth/me` | GET | Get current user |
 | `/api/circuit/extract` | POST | Extract circuits from code (Monitor, Canvas) |
 | `/api/circuit/simulate`, `/statevector`, `/noise`, `/optimize` | POST | Analyze tab cards |
+| `/api/circuit/devices` | GET | The fake IBM devices for the Target switch; `simulate`, `noise` and `optimize` take a `target` |
 | `/api/ai/chat` | POST | AI chat |
 | `/api/practice` | POST/GET | Exercise tracking |
 | `/api/progress` | GET/POST | Learning progress |

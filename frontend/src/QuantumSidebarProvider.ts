@@ -18,6 +18,7 @@ import { LineMappingController } from './services/LineMappingController';
 import { DiagnosticsController } from './services/DiagnosticsController';
 import { InspectorController } from './services/InspectorController';
 import { ParameterStorage, sanitizeParameterValues } from './services/ParameterStorage';
+import { TargetStorage, sanitizeTarget } from './services/TargetStorage';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
@@ -36,6 +37,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private readonly _inspector: InspectorController;
   /** Parameter strip values and ranges, kept per file + circuit + parameter in `workspaceState` (V2 spec §7). */
   private readonly _parameters: ParameterStorage;
+  /** The Analyze Target switch's choice, kept per workspace in `workspaceState` (V2 spec §8). */
+  private readonly _target: TargetStorage;
   /** In-flight Analyze requests, keyed by the webview's requestId. */
   private readonly _analyzeRequests = new Map<string, AbortController>();
   /** Last `activeFile` payload posted, to skip identical re-posts. */
@@ -52,6 +55,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   ) {
     this.logger = ErrorLogger.getInstance();
     this._parameters = new ParameterStorage(this._context.workspaceState);
+    this._target = new TargetStorage(this._context.workspaceState);
     this._live = new LiveCircuitController(
       this._extractor,
       msg => { this._view?.webview.postMessage(msg); },
@@ -107,6 +111,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._inspector.onWebviewReset();
           // The parameter strip's remembered values and ranges (the webview prunes what the code no longer has).
           this._view?.webview.postMessage({ type: 'parametersState', files: this._parameters.all() });
+          // The Target switch's remembered choice (the webview drops a device the backend no longer lists).
+          this._view?.webview.postMessage({ type: 'targetState', target: this._target.get() });
           this._flushPendingShowSettings();
           this._flushPendingChatPrefill();
           break;
@@ -265,6 +271,15 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         case 'parametersSave': {
           // The strip's values for one file (null clears it): remembered across VS Code restarts (D3).
           this._parameters.save(data.uri, data.data).catch(err => this.logger.log('parametersSave failed', err));
+          break;
+        }
+        case 'targetSave': {
+          // The Analyze Target switch (V2 spec §8): remembered across VS Code restarts, per workspace.
+          this._target.save(data.target).catch(err => this.logger.log('targetSave failed', err));
+          break;
+        }
+        case 'devicesFetch': {
+          this._fetchDevices().catch(err => this.logger.log('devicesFetch failed', err));
           break;
         }
         case 'analyzeRun': {
@@ -446,6 +461,10 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       const parameterValues = sanitizeParameterValues(params.parameterValues);
       delete params.parameterValues;
       if (parameterValues) params.parameterValues = parameterValues;
+      // The Target (V2 spec §8): only a well-formed device goes to the backend; the ideal one is the default.
+      const target = sanitizeTarget(params.target);
+      delete params.target;
+      if (target.type === 'device') params.target = target;
       const res = await this._extractor.analyze(op, { ...params, code: doc.getText(), circuit: data.circuit }, controller.signal);
       if (res.cancelled) {
         this._view?.webview.postMessage({ type: 'analyzeCancelled', requestId, op });
@@ -459,6 +478,18 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         this._analyzeRequests.delete(requestId);
       }
     }
+  }
+
+  /** Handles `devicesFetch` (V2 spec §8): the curated fake IBM devices for the Target switch. */
+  private async _fetchDevices(): Promise<void> {
+    const res = await this._extractor.devices();
+    if (res.cancelled) return;
+    if (res.success) {
+      this._view?.webview.postMessage({ type: 'devicesResult', ok: true, devices: res.devices });
+      return;
+    }
+    const error = res.code === 'NOT_AUTHENTICATED' ? 'sign in to choose a device.' : (res.error || 'the devices could not be loaded.');
+    this._view?.webview.postMessage({ type: 'devicesResult', ok: false, error, code: res.code });
   }
 
   /** Sends current auth status to the webview. */
@@ -984,6 +1015,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                     <i class="codicon codicon-warning" aria-hidden="true"></i><span>Showing last valid state</span>
                 </div>
                 <div id="inspector-status" class="status-line" role="status" aria-live="polite" hidden></div>
+                <!-- V2 F5: Step mode is always ideal; shown while a device is the Analyze target (inspector.js) -->
+                <div id="inspector-target-note" class="analyze-caption" hidden>Ideal simulation; the target applies to Simulation, Noise and Optimize</div>
                 <div id="inspector-paused" class="banner-warning inspector-paused" role="status" hidden>
                     <i class="codicon codicon-warning" aria-hidden="true"></i>
                     <span class="inspector-paused-text">Paused, code changed. Refresh to re-run</span>
@@ -1660,6 +1693,8 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
   <script src="${mediaJs('observable-parser.js')}"></script>
   <script src="${mediaJs('sweep-chart.js')}"></script>
   <script src="${mediaJs('compare-model.js')}"></script>
+  <script src="${mediaJs('target-model.js')}"></script>
+  <script src="${mediaJs('device-map.js')}"></script>
   <script src="${mediaJs('param-strip.js')}"></script>
   <script src="${mediaJs('analyze.js')}"></script>
   <script src="${mediaJs('inspector-model.js')}"></script>
