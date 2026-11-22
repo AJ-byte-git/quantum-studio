@@ -219,19 +219,21 @@
     "compile": "node node_modules/typescript/bin/tsc -p ./",
     "watch": "node node_modules/typescript/bin/tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
-    "lint": "eslint frontend/src",
+    "lint": "node node_modules/eslint/bin/eslint.js .",
     "test:unit": "node node_modules/typescript/bin/tsc -p ./ && node frontend/test/run.js",
     "test": "vscode-test"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.3",
     "@types/mocha": "^10.0.10",
     "@types/node": "22.x",
     "@types/vscode": "^1.109.0",
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^2.5.2",
-    "eslint": "^9.39.2",
+    "eslint": "9.39.3",
+    "globals": "14.0.0",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.54.0"
+    "typescript-eslint": "8.56.0"
   },
   "dependencies": {
     "@vscode/codicons": "0.0.36",

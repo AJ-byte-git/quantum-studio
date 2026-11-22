@@ -78,7 +78,7 @@ test('auth-service: backend down at start-up keeps the tokens and is not "signed
 test('auth-service: it re-checks by itself and signs the user in when the backend is back', async () => {
     const secrets = signedInSecrets();
     let up = false;
-    const backend = mockBackend(p => (up ? json(200, USER) : 'down'));
+    const backend = mockBackend(_p => (up ? json(200, USER) : 'down'));
     const s = await start(secrets, 20);
     try {
         assert.strictEqual(s.auth.backendUnavailable, true);

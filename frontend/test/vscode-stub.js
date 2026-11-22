@@ -100,7 +100,7 @@ function createStub() {
             state: { focused: true },
             onDidChangeWindowState: makeEvent(),
             messages: [],
-            showWarningMessage(message, ...items) { stub.window.messages.push({ level: 'warning', message }); return Promise.resolve(undefined); },
+            showWarningMessage(message, ..._items) { stub.window.messages.push({ level: 'warning', message }); return Promise.resolve(undefined); },
             showInformationMessage(message) { stub.window.messages.push({ level: 'info', message }); return Promise.resolve(undefined); },
             showErrorMessage(message) { stub.window.messages.push({ level: 'error', message }); return Promise.resolve(undefined); },
             shown: [],
