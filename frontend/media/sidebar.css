@@ -963,3 +963,84 @@ button { font-family: inherit; }
 .dmap-swatch.is-used { background: var(--chart-primary); border-color: var(--fg); }
 .dmap-swatch.is-unusable { width: 14px; height: 0; border-radius: 0; border: 0; border-top: 2px dashed var(--error); background: transparent; }
 .dmap-toggle { margin-top: 4px; font-size: 0.85em; }
+
+/* ── Chat Agent mode (V2 spec §10, "F7") ─────────────────────────────────── */
+.chat-mode { margin-bottom: 8px; }
+.chat-textarea.is-agent { min-height: 72px; }
+.agent-hint {
+    margin: 0 10px 6px;
+    padding: 6px 8px;
+    font-size: 0.8em;
+    color: var(--fg);
+    border-left: 3px solid var(--warning);
+    background: color-mix(in srgb, var(--warning) 8%, transparent);
+    border-radius: 2px;
+}
+.agent-card {
+    align-self: stretch;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card-bg);
+    padding: 8px 10px;
+    font-size: 0.85em;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+.agent-card-old { opacity: 0.75; }
+.agent-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.agent-title { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.agent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    font-size: 0.9em;
+    white-space: nowrap;
+}
+.agent-chip .codicon { font-size: 12px; }
+.agent-chip-running { color: var(--fg); border-color: var(--focus); }
+.agent-chip-ok { color: var(--success); border-color: var(--success); }
+.agent-chip-warn { color: var(--warning); border-color: var(--warning); }
+.agent-chip-error { color: var(--error); border-color: var(--error); }
+.agent-chip-muted { color: var(--desc); }
+.agent-goal { color: var(--desc); font-style: italic; overflow-wrap: anywhere; }
+.agent-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.agent-step { display: flex; align-items: flex-start; gap: 5px; overflow-wrap: anywhere; }
+.agent-step .codicon { font-size: 13px; flex-shrink: 0; margin-top: 2px; color: var(--desc); }
+.agent-step.is-good .codicon { color: var(--success); }
+.agent-step.is-bad .codicon { color: var(--error); }
+.agent-step.is-pending { color: var(--desc); }
+.agent-error, .agent-reason, .agent-outdated, .agent-outcome { padding: 4px 6px; border-radius: 3px; overflow-wrap: anywhere; }
+.agent-error { border-left: 3px solid var(--error); background: color-mix(in srgb, var(--error) 8%, transparent); }
+.agent-reason, .agent-outdated { border-left: 3px solid var(--warning); background: color-mix(in srgb, var(--warning) 8%, transparent); }
+.agent-outcome { border-left: 3px solid var(--success); background: color-mix(in srgb, var(--success) 8%, transparent); }
+.agent-explanation { line-height: 1.4; overflow-wrap: anywhere; }
+.agent-proposal-line { font-weight: 600; }
+.agent-usage { color: var(--desc); font-size: 0.9em; overflow-wrap: anywhere; }
+.agent-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-actions:empty { display: none; }
+.agent-actions button { flex: 1 1 auto; min-width: 0; }
+
+/* Settings → AI API Keys: the model dropdown (V2-F7) */
+.key-model-status { font-size: 0.8em; margin-bottom: 7px; color: var(--desc); overflow-wrap: anywhere; }
+.key-model-status.is-ok { color: var(--success); }
+.key-model-status.is-warn { color: var(--warning); }
+.key-model-status.is-error { color: var(--error); }
+.key-model-row { margin-bottom: 7px; }
+.key-model-label { display: block; font-size: 0.75em; color: var(--desc); margin-bottom: 3px; }
+.key-model-row .select { width: 100%; }
+.key-model-hint { font-size: 0.72em; color: var(--desc); margin-top: 3px; }
+.key-model-warning {
+    margin-top: 6px;
+    padding: 6px;
+    font-size: 0.8em;
+    border-left: 3px solid var(--warning);
+    background: color-mix(in srgb, var(--warning) 8%, transparent);
+    overflow-wrap: anywhere;
+}
+.key-model-pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.key-model-pick .select { flex: 1 1 120px; min-width: 0; }
