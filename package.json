@@ -140,10 +140,6 @@
     },
     "commands": [
       {
-        "command": "quantum-studio.helloWorld",
-        "title": "Hello World"
-      },
-      {
         "command": "quantum-studio.healthCheck",
         "title": "Quantum Studio: Health Check"
       },

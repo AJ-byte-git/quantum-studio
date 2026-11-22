@@ -9,7 +9,6 @@
     //
     // Prerequisites (run "setup: install all dependencies" task first):
     //   • npm install               — TypeScript compiler + extension deps
-    //   • pip install -r python/requirements.txt  — Qiskit (circuit drawer)
     //   • Docker  (backend only)    — Postgres · Keycloak · Redis
     // ─────────────────────────────────────────────────────────────────────────
     "version": "0.2.0",
@@ -38,11 +37,7 @@
 
             // Environment variables available inside the extension host process.
             "env": {
-                "NODE_ENV": "development",
-                // Python binary used by CircuitExtractorService.
-                // Override with an absolute path if you use a virtualenv, e.g.:
-                //   "/home/user/projects/quantum-studio/.venv/bin/python3"
-                "CODE_LEARN_PYTHON_PATH": "python3"
+                "NODE_ENV": "development"
             },
 
             "presentation": {
@@ -71,8 +66,7 @@
             "sourceMaps": true,
             "smartStep": true,
             "env": {
-                "NODE_ENV": "development",
-                "CODE_LEARN_PYTHON_PATH": "python3"
+                "NODE_ENV": "development"
             },
             "presentation": {
                 "hidden": false,

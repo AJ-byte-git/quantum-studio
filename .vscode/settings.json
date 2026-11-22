@@ -19,42 +19,12 @@
         }
     },
 
-    // ── Python interpreter ────────────────────────────────────────────────────
-    // Change to an absolute venv path if you use one, e.g.:
-    //   "${workspaceFolder}/.venv/bin/python3"
-    "python.defaultInterpreterPath": "python3",
-
-    // ── Pylance (ms-python.pylance) ───────────────────────────────────────────
-    // Extra source root so Pylance finds circuit_extractor.py imports correctly.
-    "python.analysis.extraPaths": [
-        "${workspaceFolder}/python"
-    ],
-
-    // Suppress Pylance's missing-import error for qiskit.
-    // qiskit is an OPTIONAL runtime dependency — it won't be in the dev venv.
-    // The script handles ImportError gracefully with a try/except block.
-    "python.analysis.ignore": [
-        "python/circuit_extractor.py"
-    ],
-    // Set reportMissingImports to "none" so Pylance doesn't complain either.
-    "python.analysis.diagnosticSeverityOverrides": {
-        "reportMissingImports": "none",
-        "reportMissingModuleSource": "none"
-    },
-
-    // ── Pyrefly (pyrefly.pyrefly) ─────────────────────────────────────────────
-    // Pyrefly reads pyrefly.toml for per-file exclusions.
-    // The file at python/pyrefly.toml is already configured to ignore qiskit.
-    // These settings tell the VS Code extension where to find the config.
-    "pyrefly.configPath": "${workspaceFolder}/python/pyrefly.toml",
-
     // ── File Explorer nesting ─────────────────────────────────────────────────
     "explorer.fileNesting.enabled": true,
     "explorer.fileNesting.patterns": {
         "package.json": "package-lock.json, .npmrc",
         "tsconfig.json": "tsconfig.*.json",
-        "*.ts": "${capture}.js, ${capture}.js.map, ${capture}.d.ts",
-        "pyrefly.toml": "requirements.txt"
+        "*.ts": "${capture}.js, ${capture}.js.map, ${capture}.d.ts"
     },
 
     // ── Editor defaults ───────────────────────────────────────────────────────
@@ -67,9 +37,7 @@
     // ── Explorer exclusions ───────────────────────────────────────────────────
     "files.exclude": {
         "out/": true,
-        "node_modules/": true,
-        "**/__pycache__/": true,
-        "**/*.pyc": true
+        "node_modules/": true
     },
 
     // ── Search exclusions ─────────────────────────────────────────────────────

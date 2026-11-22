@@ -8,7 +8,6 @@ import { ErrorLogger } from './services/ErrorLogger';
 import { AuthService } from './services/AuthService';
 import { ProjectService } from './services/ProjectService';
 import * as extensionConfig from './services/ExtensionConfig';
-import { PythonPathResolver } from './services/PythonPathResolver';
 import { ASK_CHAT_COMMAND, DiagnosticsCodeActionProvider, buildChatQuestion } from './services/DiagnosticsController';
 import { AGENT_SCHEME, AGENT_ACCEPT_COMMAND, AGENT_REJECT_COMMAND } from './services/AgentController';
 
@@ -127,12 +126,6 @@ export async function activate(context: vscode.ExtensionContext) {
 
 	// ── Commands ──
 	context.subscriptions.push(
-		vscode.commands.registerCommand('quantum-studio.helloWorld', () => {
-			logger.wrap(async () => {
-				vscode.window.showInformationMessage('Hello World from Quantum Studio!');
-			}, 'Hello World');
-		}),
-
 		vscode.commands.registerCommand('quantum-studio.healthCheck', () => {
 			logger.wrap(async () => {
 				const domains = registry.getAllDomains().map(d => d.display_name).join(', ');
