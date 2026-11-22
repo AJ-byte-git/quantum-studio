@@ -206,7 +206,7 @@ const BACKEND_URL = 'http://localhost:3000';
 const EXTRACT_TIMEOUT_MS = 10_000;
 const ANALYZE_TIMEOUT_MS = 30_000;
 
-type PostOutcome<T> =
+export type PostOutcome<T> =
     | { kind: 'ok'; data: T }
     | { kind: 'cancelled' }
     | { kind: 'error'; error: string; code: string; status?: number; line?: number; rule?: string; parameters?: string[] };
@@ -283,94 +283,103 @@ export class CircuitExtractorService {
 
     // ── Transport ─────────────────────────────────────────────────────────────
 
-    /**
-     * POSTs JSON to the backend (or, with `method: 'GET'`, just GETs it). Never throws: returns `ok`,
-     * `cancelled` (the caller's signal fired) or `error` (HTTP error envelope, timeout, network).
-     */
-    private async postJson<T>(
+    private postJson<T>(
         urlPath: string,
         body: unknown,
-        { signal, timeoutMs, method = 'POST' }: { signal?: AbortSignal; timeoutMs: number; method?: 'POST' | 'GET' }
+        opts: { signal?: AbortSignal; timeoutMs: number; method?: 'POST' | 'GET' }
     ): Promise<PostOutcome<T>> {
+        return backendJson<T>(urlPath, body, opts);
+    }
+}
+
+/**
+ * Sends JSON to the backend (with `method: 'GET'` / `'DELETE'` and no body, just the request). Never throws:
+ * returns `ok`, `cancelled` (the caller's signal fired) or `error` (HTTP error envelope, timeout, network).
+ * Shared by the circuit endpoints and, since V2-F7, the agent and model-list calls.
+ */
+export async function backendJson<T>(
+urlPath: string,
+body: unknown,
+{ signal, timeoutMs, method = 'POST' }: { signal?: AbortSignal; timeoutMs: number; method?: 'POST' | 'GET' | 'DELETE' | 'PATCH' }
+): Promise<PostOutcome<T>> {
+    if (signal?.aborted) {
+        return { kind: 'cancelled' };
+    }
+
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+    try {
+        // authFetch refreshes an expiring token and retries once after a 401/403.
+        const res = await authFetch(urlPath, body === undefined
+            ? { method, headers: { 'Accept': 'application/json' }, signal: combined }
+            : {
+                method,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                },
+                body: JSON.stringify(body),
+                signal: combined,
+            });
+
+        const text = await res.text();
+        let parsed: any;
+        try {
+            parsed = text ? JSON.parse(text) : undefined;
+        } catch {
+            parsed = undefined;
+        }
+
+        // Still rejected after authFetch's refresh and retry (spec §12.2): keycloak-connect
+        // answers 403 with a plain-text "Access denied"; treat 401 and 403 as signed out.
+        if (res.status === 401 || res.status === 403) {
+            return {
+                kind: 'error',
+                error: 'Your session has expired. Please sign in again.',
+                code: CLIENT_ERROR_CODES.notAuthenticated,
+                status: res.status,
+            };
+        }
+        if (!res.ok) {
+            const code = (parsed && typeof parsed.code === 'string' && parsed.code) || CLIENT_ERROR_CODES.httpError;
+            const error = (parsed && (parsed.error || parsed.message)) || `Request failed (HTTP ${res.status}).`;
+            const line = parsed && Number.isInteger(parsed.line) && parsed.line > 0 ? parsed.line : undefined;
+            const rule = parsed && typeof parsed.rule === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(parsed.rule) ? parsed.rule : undefined;
+            const parameters = parsed && Array.isArray(parsed.parameters)
+                ? parsed.parameters.filter((p: unknown): p is string => typeof p === 'string').slice(0, MAX_PARAMETER_NAMES)
+                : undefined;
+            return { kind: 'error', error: String(error), code, status: res.status, line, rule, parameters };
+        }
+        if (parsed === undefined) {
+            return { kind: 'error', error: 'The backend returned an invalid response.', code: CLIENT_ERROR_CODES.invalidResponse, status: res.status };
+        }
+        return { kind: 'ok', data: parsed as T };
+    } catch (err: any) {
+        // The caller's signal takes precedence: a user cancel is not an error.
         if (signal?.aborted) {
             return { kind: 'cancelled' };
         }
-
-        const timeoutSignal = AbortSignal.timeout(timeoutMs);
-        const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-
-        try {
-            // authFetch refreshes an expiring token and retries once after a 401/403.
-            const res = await authFetch(urlPath, method === 'GET'
-                ? { method, headers: { 'Accept': 'application/json' }, signal: combined }
-                : {
-                    method,
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                    },
-                    body: JSON.stringify(body),
-                    signal: combined,
-                });
-
-            const text = await res.text();
-            let parsed: any;
-            try {
-                parsed = text ? JSON.parse(text) : undefined;
-            } catch {
-                parsed = undefined;
-            }
-
-            // Still rejected after authFetch's refresh and retry (spec §12.2): keycloak-connect
-            // answers 403 with a plain-text "Access denied"; treat 401 and 403 as signed out.
-            if (res.status === 401 || res.status === 403) {
-                return {
-                    kind: 'error',
-                    error: 'Your session has expired. Please sign in again.',
-                    code: CLIENT_ERROR_CODES.notAuthenticated,
-                    status: res.status,
-                };
-            }
-            if (!res.ok) {
-                const code = (parsed && typeof parsed.code === 'string' && parsed.code) || CLIENT_ERROR_CODES.httpError;
-                const error = (parsed && (parsed.error || parsed.message)) || `Request failed (HTTP ${res.status}).`;
-                const line = parsed && Number.isInteger(parsed.line) && parsed.line > 0 ? parsed.line : undefined;
-                const rule = parsed && typeof parsed.rule === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(parsed.rule) ? parsed.rule : undefined;
-                const parameters = parsed && Array.isArray(parsed.parameters)
-                    ? parsed.parameters.filter((p: unknown): p is string => typeof p === 'string').slice(0, MAX_PARAMETER_NAMES)
-                    : undefined;
-                return { kind: 'error', error: String(error), code, status: res.status, line, rule, parameters };
-            }
-            if (parsed === undefined) {
-                return { kind: 'error', error: 'The backend returned an invalid response.', code: CLIENT_ERROR_CODES.invalidResponse, status: res.status };
-            }
-            return { kind: 'ok', data: parsed as T };
-        } catch (err: any) {
-            // The caller's signal takes precedence: a user cancel is not an error.
-            if (signal?.aborted) {
-                return { kind: 'cancelled' };
-            }
-            // Signed out (also: the session really expired during this call; the user was told once).
-            if (err instanceof NotAuthenticatedError) {
-                return { kind: 'error', error: 'Not authenticated. Please sign in first.', code: CLIENT_ERROR_CODES.notAuthenticated };
-            }
-            // A token refresh couldn't reach the backend: the user is still signed in.
-            if (err instanceof BackendUnavailableError) {
-                return { kind: 'error', error: err.message, code: CLIENT_ERROR_CODES.backendUnavailable };
-            }
-            if (timeoutSignal.aborted) {
-                return {
-                    kind: 'error',
-                    error: `The Quantum Studio backend did not respond within ${Math.round(timeoutMs / 1000)}s.`,
-                    code: CLIENT_ERROR_CODES.clientTimeout,
-                };
-            }
-            const cause = err?.cause?.code || err?.cause?.message || err?.message || 'unknown error';
+        // Signed out (also: the session really expired during this call; the user was told once).
+        if (err instanceof NotAuthenticatedError) {
+            return { kind: 'error', error: 'Not authenticated. Please sign in first.', code: CLIENT_ERROR_CODES.notAuthenticated };
+        }
+        // A token refresh couldn't reach the backend: the user is still signed in.
+        if (err instanceof BackendUnavailableError) {
+            return { kind: 'error', error: err.message, code: CLIENT_ERROR_CODES.backendUnavailable };
+        }
+        if (timeoutSignal.aborted) {
             return {
                 kind: 'error',
-                error: `Cannot reach the Quantum Studio backend at ${BACKEND_URL} (${cause}).`,
-                code: CLIENT_ERROR_CODES.backendUnavailable,
+                error: `The Quantum Studio backend did not respond within ${Math.round(timeoutMs / 1000)}s.`,
+                code: CLIENT_ERROR_CODES.clientTimeout,
             };
         }
+        const cause = err?.cause?.code || err?.cause?.message || err?.message || 'unknown error';
+        return {
+            kind: 'error',
+            error: `Cannot reach the Quantum Studio backend at ${BACKEND_URL} (${cause}).`,
+            code: CLIENT_ERROR_CODES.backendUnavailable,
+        };
     }
 }
