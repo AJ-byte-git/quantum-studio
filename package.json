@@ -220,6 +220,7 @@
     "watch": "node node_modules/typescript/bin/tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
     "lint": "node node_modules/eslint/bin/eslint.js .",
+    "package": "node node_modules/@vscode/vsce/vsce package",
     "test:unit": "node node_modules/typescript/bin/tsc -p ./ && node frontend/test/run.js",
     "test": "vscode-test"
   },
@@ -230,6 +231,7 @@
     "@types/vscode": "^1.109.0",
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "4.1.1",
     "eslint": "9.39.3",
     "globals": "14.0.0",
     "typescript": "^5.9.3",

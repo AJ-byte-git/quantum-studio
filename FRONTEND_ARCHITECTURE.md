@@ -765,16 +765,42 @@ state = {
 
 - Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `auth.test.js` (V2-AUTH) tests `TokenManager` with a shared fake SecretStorage, a scripted backend `fetch` and a controllable clock (proactive refresh, single-flight, one reactive retry, `REFRESH_EXPIRED` → one notification, `AUTH_UNAVAILABLE` → still signed in, rotation, two windows, the old-secret upgrade) and the sign-in callback server over real loopback (wrong path, method or nonce ignored, timeout). `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks. `inspector.test.js` (V2 F1) tests the Step-mode state machine and the scrubber (`media/inspector-model.js`: requests, results, staleness, Refresh, superseded and cancelled requests, keys, gate clicks, the 12-qubit cap, sphere windows), then `circuit-views.js` + `inspector.js` together in the fake DOM (toggle, slider, the `.is-step` mark, gate click → step vs Live `revealLine`, the paused banner, errors as text, the mode kept in webview state). `inspector-controller.test.js` tests `InspectorController` (the inspected text, cache, STALE, Refresh sequencing, errors with `parameters`, cancel, `inspectStale`, and the decoration: whole line, no selection change, reveal, every way it is cleared). `parameters.test.js` (V2 F4) tests the observable parser (both syntaxes and every error), the parameter store (defaults, clamping, ranges, the debounced commit, pruning, persistence, bad stored data), `ParameterStorage` (including the 200-circuit LRU cap), the sweep chart (ticks, layout, summary, keyboard, marker), and the strip, the Analyze cards and Step mode together in the fake DOM (hidden without parameters, one shared store, saved once per burst, stale → disabled, "Show all (N)", every card sends `parameterValues`, "Parameters changed. Run again", Observable validation and auto-update with latest wins, the sweep, Step mode re-runs). `compare.test.js` (V2 F6) tests the Compare wording model (default pair, fidelity never rounding up to 1.0000, phase as a multiple of π, the self-check line) and the Compare card and the Optimize self-check line in the fake DOM (the dropdowns and their defaults, one circuit → hint and Check disabled, running/Cancel/errors, results, a dropdown change clearing the result, both circuits' parameters sent, the stale notice, text-only insertion). The 3D view itself needs a browser and is checked by hand (F5). `target.test.js` (V2-F5) covers the Target model (device list, store, wording, map neighbourhood and projection), the SVG map, `TargetStorage`, `CircuitExtractorService.devices()`, and the Analyze cards running the real scripts in the fake DOM (the selector, what each card sends and shows, the "stays ideal" notes, the stale notice, Learn links, no `innerHTML`). `agent.test.js` (V2-F7) covers the Agent wording model (chips, actions, usage counter, the no-file hint), the toggle and run card in the fake DOM (click and arrow keys, aria, placeholder, every status, Outdated → Accept disabled + Re-run, the "already running" message, a new card per run, agent text never markup), the Settings model dropdown (Checking key… → dropdown with the Flash-Lite default, invalid key → no save, the retired-model warning), and `AgentController` with fake timers (polls every second only while visible and running, stops when hidden or finished, the automatic diff, Outdated during and after the run, Accept = exactly one WorkspaceEdit with one replacement, Reject, Cancel, AGENT_BUSY, Re-run on the current text). `vscode-stub.js` gained `WorkspaceEdit`, `Uri`, `Position`, `applyEdit`, `openTextDocument` and `commands`. `collapse.test.js` (V2-T, X-1) covers the collapse model (defaults, sanitizing, persistence, the dot), the card headers in the fake DOM with the real `analyze.js` (aria wiring, native button + focus ring, toggling and `analyzeCardsSave`, `analyzeCardsState`, the hidden run button, the result-ready dot incl. sweep and errors but not cancels, the Observable not following the sliders while closed, the Target and strip not folding) and `CardStateStorage`. `config.test.js` (V2-T, T1/T2) covers `ExtensionConfig` (URL validation, defaults, invalid values, change events), every request following the URL setting live (`TokenManager`, the circuit endpoints and their timeout setting), the layering warning (both cases, once, silent when the backend is down or old), `HttpStatusError` / `describeError`, the sign-out warning when the server-side session could not be ended, and `recheckAfterBackendChange` (tokens kept, "backend unavailable" for an unreachable new URL).
 - Compile: `npm run compile` (runs `node node_modules/typescript/bin/tsc -p ./`, which also works where `node_modules/.bin` files are not executable).
-- Lint is not configured yet: ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` fails. `npm run test` also fails because its `pretest` step runs lint. There are no VS Code integration tests yet (the stubbed unit tests above are all there is).
+- Lint: `npm run lint` runs ESLint 9 with the flat config in `eslint.config.js` over `frontend/src` (TypeScript), `frontend/media` (webview scripts; `bloch-view.js` is an ES module) and `frontend/test`. It reports 0 errors; the warnings are `no-explicit-any` at the JSON and network boundaries. There are no VS Code integration tests yet (the stubbed unit tests above are all there is), so `npm run test` (`vscode-test`) has nothing to run.
 - Manual verification: run the backend (backend README), press `F5`, and walk through the five tabs. The maintainers' checklist lives in `docs/handoff/UI_REBUILD.md` §10.3–§10.4 (not in this repository).
+
+---
+
+## 🌐 Backend Endpoints Used
+
+The extension talks to the backend at `quantumStudio.backendUrl` (default `http://localhost:3000`). Every call except `/health` carries `Authorization: Bearer <access token>` (see AuthService and TokenManager above).
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/health` | GET | No sign-in needed; reports the backend's timeouts (the extension warns if its own are not longer) |
+| `/api/auth/login` | GET | Opens the Keycloak sign-in in the browser |
+| `/api/auth/exchange`, `/api/auth/refresh` | POST | One-time code → tokens; token refresh |
+| `/api/auth/logout` | POST | Sign-out (ends the session at Keycloak) |
+| `/api/auth/me` | GET | The current user |
+| `/api/circuit/extract` | POST | Extract circuits from code (Monitor, Canvas, diagnostics) |
+| `/api/circuit/simulate`, `/statevector`, `/noise`, `/optimize`, `/observable`, `/sweep`, `/equivalence` | POST | Analyze cards |
+| `/api/circuit/inspect` | POST | Canvas Step mode |
+| `/api/circuit/devices` | GET | The fake IBM devices for the Target switch; `simulate`, `noise` and `optimize` take a `target` |
+| `/api/ai/chat` | POST | Ask |
+| `/api/ai/agent` (+ `GET`/`DELETE /:runId`) | POST | Agent mode runs |
+| `/api/ai/models` | POST / GET | The models a Gemini key offers (Settings) |
+| `/api/api-keys` | GET/POST/PATCH/DELETE | The user's AI keys (Settings) |
+| `/api/practice` | POST/GET | Exercise attempts |
+| `/api/progress` | GET/POST | Learning progress |
+| `/api/projects`, `/api/projects/sync` | GET / POST | The workspace folders (name and path) synced while signed in |
+| `/api/challenges/daily`, `/streak` | GET | Daily challenge and streak |
 
 ---
 
 ## 📚 Related Documentation
 
-- `README.md` — Features, prerequisites, limitations, setup
+- `README.md` — The Marketplace page: requirements, features, settings, limitations, privacy
 - `CONTRIBUTING.md` — Contribution guidelines
-- `../quantum-studio-backend/BACKEND_ARCHITECTURE.md` — Backend architecture and API
+- [BACKEND_ARCHITECTURE.md](https://github.com/AJ-byte-git/quantum-studio-backend/blob/main/BACKEND_ARCHITECTURE.md) — Backend architecture and API
 - Maintainers' planning documents (not in this repository): `docs/planning/UI_DESIGN_SPEC.md` (UI and API specification), `docs/handoff/UI_REBUILD.md` (rebuild plan and checklist)
 
 ---
