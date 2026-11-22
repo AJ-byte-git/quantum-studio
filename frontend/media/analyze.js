@@ -30,6 +30,16 @@
    expander. Statevector, Observable (and its sweep) and Compare stay ideal and say so. A result computed for
    another target shows "Target changed. Run again" (never a re-run by itself).
 
+   Collapsible cards (V2 spec §12 X-1, V2-T): each card's title is a button
+   (chevron, aria-expanded) that shows or hides the rest of the card.
+   Simulation starts expanded, the others collapsed; the choice is remembered
+   per card (card-collapse.js; the extension stores it: analyzeCardsState /
+   analyzeCardsSave). A collapsed card's action is hidden, so it cannot run; a
+   result that arrives while it is collapsed puts a "result ready" dot on its
+   header. The Target and the parameter strip are not collapsible, and a
+   collapsed Observable card does not follow the sliders (it catches up when
+   opened).
+
    Security: circuit names, error messages and every result value come from
    the user's code or the server. They are only ever inserted with
    textContent; the static card markup below contains no such data.
@@ -67,6 +77,8 @@
     const targets = window.targetStore;
     const DeviceMap = window.DeviceMap;
     const TARGET_CHANGED = 'Target changed. Run again';
+    const Collapse = window.CardCollapse;
+    const collapse = Collapse ? Collapse.create() : null;   // V2-T X-1: which cards are expanded
 
     const NOISE_MODELS = [
         ['depolarizing', 'Depolarizing'],
@@ -248,18 +260,56 @@
         return ctl;
     }
 
+    const cardUi = {};   // op → { section, toggle, chevron, dot, body } (X-1)
+
     CARDS.forEach(card => {
         const ctl = makeController(card);
-        const parts = [el('h2', { text: card.title }), controlsFor(card.op), ctl.actions, ctl.validation, ctl.notice, ctl.results];
+        const parts = [controlsFor(card.op), ctl.actions, ctl.validation, ctl.notice, ctl.results];
         if (Target && !Target.appliesTo(card.op)) {
             const idealNote = el('div', { className: 'analyze-caption target-ideal-note', text: Target.IDEAL_NOTE });
             idealNote.hidden = true;
             idealNotes.push(idealNote);
-            parts.splice(1, 0, idealNote);   // right under the title
+            parts.unshift(idealNote);   // right under the title
         }
         if (card.op === 'observable') parts.push(buildSweepBlock());
-        root.appendChild(el('section', { className: 'card analyze-card', attrs: { 'data-op': card.op } }, parts));
+        // X-1: the title is the toggle (a real button: Enter / Space, focus ring); the rest is its region.
+        const headId = 'an-head-' + card.op;
+        const bodyId = 'an-body-' + card.op;
+        const chevron = icon('chevron-down', 'card-chevron');
+        const dot = el('span', { className: 'result-dot', attrs: { title: 'Result ready' } }, [el('span', { className: 'sr-only', text: ' (result ready)' })]);
+        dot.hidden = true;
+        const toggle = el('button', {
+            className: 'card-toggle',
+            attrs: { type: 'button', id: headId, 'aria-controls': bodyId, 'aria-expanded': 'true' },
+        }, [chevron, el('span', { className: 'card-title', text: card.title }), dot]);
+        const body = el('div', { className: 'analyze-card-body', attrs: { id: bodyId, role: 'region', 'aria-labelledby': headId } }, parts);
+        const section = el('section', { className: 'card analyze-card', attrs: { 'data-op': card.op } }, [
+            el('h2', { className: 'analyze-card-header' }, [toggle]), body,
+        ]);
+        cardUi[card.op] = { section, toggle, chevron, dot, body, title: card.title };
+        if (collapse) toggle.addEventListener('click', () => collapse.toggle(card.op));
+        root.appendChild(section);
     });
+
+    /** Header and body of one card follow the collapse store. */
+    function syncCard(op) {
+        const ui = cardUi[op];
+        if (!ui || !collapse) return;
+        const open = collapse.isExpanded(op);
+        ui.toggle.setAttribute('aria-expanded', String(open));
+        ui.toggle.title = (open ? 'Collapse ' : 'Expand ') + ui.title;
+        ui.body.hidden = !open;
+        ui.section.classList.toggle('is-collapsed', !open);
+        ui.chevron.className = 'codicon codicon-' + (open ? 'chevron-down' : 'chevron-right') + ' card-chevron';
+        ui.dot.hidden = !collapse.hasDot(op);
+    }
+    /** The card a controller's results belong to (the sweep lives in the Observable card). */
+    const cardOf = op => (op === 'sweep' ? 'observable' : op);
+    if (collapse) {
+        Collapse.OPS.forEach(syncCard);
+        collapse.onChange(syncCard);
+        collapse.onPersist(cards => vscode.postMessage({ type: 'analyzeCardsSave', cards }));
+    }
 
     // Control wiring
     const shotsInput = document.getElementById('an-shots');
@@ -690,10 +740,16 @@
     window.addEventListener('message', event => {
         const msg = event.data;
         if (!msg || typeof msg.type !== 'string') return;
+        if (msg.type === 'analyzeCardsState') {   // X-1: the remembered open/closed cards
+            if (collapse) collapse.load(msg.cards);
+            return;
+        }
         if (msg.type !== 'analyzeResult' && msg.type !== 'analyzeCancelled') return;
         const ctl = controllers[msg.op];
         if (!ctl || !ctl.running || ctl.requestId !== msg.requestId) return; // stale or reset
         finish(ctl);
+        // X-1: a result (or error) for a collapsed card marks its header; a cancel does not.
+        if (msg.type === 'analyzeResult' && collapse) collapse.resultArrived(cardOf(ctl.op));
         if (msg.type === 'analyzeCancelled') {
             ctl.usedKey = null;
             ctl.usedTarget = undefined;
@@ -745,11 +801,13 @@
             const sel = selection();
             if (!ctl.computed || !sel || sel.disabled || ctl.computed !== sel.uri + '\n' + sel.circuit) return;
             if (!paramStore.isVisible('analyze')) return;
+            if (collapse && !collapse.isExpanded('observable')) return;   // X-1: catches up when opened
             if (ctl.usedKey === keyFor(ctl) || (ctl.running && ctl.runKey === keyFor(ctl))) return;   // already for these values
             run(ctl, { auto: true, params: ctl.computedParams });
         };
         paramStore.onCommit(followSliders);
         paramStore.onVisible(followSliders);
+        if (collapse) collapse.onChange(op => { if (op === 'observable' && collapse.isExpanded(op)) followSliders(); });
     }
 
     function renderError(ctl, error, code) {

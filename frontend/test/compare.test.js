@@ -152,7 +152,8 @@ test('Compare is card 6: after Observable, with Check', () => {
     const env = load([circuit('a'), circuit('b')]);
     const ops = env.analyze.find(n => n.attrs && n.attrs['data-op']).map(n => n.attrs['data-op']);
     assert.deepStrictEqual(ops, ['simulate', 'statevector', 'noise', 'optimize', 'observable', 'equivalence']);
-    assert.strictEqual(env.section('equivalence').find(n => n.tagName === 'H2')[0].textContent, 'Compare');
+    // V2-T X-1: the title sits in the header's toggle button (which also holds the result-ready dot).
+    assert.strictEqual(env.byClass(env.section('equivalence').find(n => n.tagName === 'H2')[0], 'card-title')[0].textContent, 'Compare');
     assert.strictEqual(env.byClass(env.section('equivalence'), 'analyze-run')[0].textContent, 'Check');
 });
 

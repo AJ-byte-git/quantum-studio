@@ -6,6 +6,7 @@ import { ErrorLogger } from './services/ErrorLogger';
 import { join } from 'path';
 import { AuthService } from './services/AuthService';
 import { ApiKeyService } from './services/ApiKeyService';
+import { describeError, errorText } from './services/UserErrors';
 
 import { PracticeService } from './services/PracticeService';
 import { AIService } from './services/AIService';
@@ -19,6 +20,7 @@ import { DiagnosticsController } from './services/DiagnosticsController';
 import { InspectorController } from './services/InspectorController';
 import { ParameterStorage, sanitizeParameterValues } from './services/ParameterStorage';
 import { TargetStorage, sanitizeTarget } from './services/TargetStorage';
+import { CardStateStorage } from './services/CardStateStorage';
 import { AgentService } from './services/AgentService';
 import { AgentController, AGENT_SCHEME } from './services/AgentController';
 
@@ -41,6 +43,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private readonly _parameters: ParameterStorage;
   /** The Analyze Target switch's choice, kept per workspace in `workspaceState` (V2 spec §8). */
   private readonly _target: TargetStorage;
+  /** Which Analyze cards are expanded (V2 spec §12 X-1), per workspace. */
+  private readonly _cards: CardStateStorage;
   /** In-flight Analyze requests, keyed by the webview's requestId. */
   private readonly _analyzeRequests = new Map<string, AbortController>();
   /** Last `activeFile` payload posted, to skip identical re-posts. */
@@ -68,6 +72,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     this.logger = ErrorLogger.getInstance();
     this._parameters = new ParameterStorage(this._context.workspaceState);
     this._target = new TargetStorage(this._context.workspaceState);
+    this._cards = new CardStateStorage(this._context.workspaceState);
     this._live = new LiveCircuitController(
       this._extractor,
       msg => { this._view?.webview.postMessage(msg); },
@@ -94,7 +99,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       {
         targetDocument: () => this._agentTarget(),
         selectedCircuit: uri => this._selectedCircuits.get(uri),
-        onRunFinished: () => { this._keyModelStatus = undefined; this._refreshBackendData().catch(() => { }); },
+        onRunFinished: () => { this._keyModelStatus = undefined; this._refreshBackendData().catch(err => this.logger.log('refresh after an agent run failed', err)); },
       },
     );
     this._lastRealEditor = vscode.window.activeTextEditor;
@@ -156,6 +161,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._view?.webview.postMessage({ type: 'parametersState', files: this._parameters.all() });
           // The Target switch's remembered choice (the webview drops a device the backend no longer lists).
           this._view?.webview.postMessage({ type: 'targetState', target: this._target.get() });
+          // The remembered open/closed Analyze cards (the webview applies its defaults to the others).
+          this._view?.webview.postMessage({ type: 'analyzeCardsState', cards: this._cards.get() });
           this._flushPendingShowSettings();
           this._flushPendingChatPrefill();
           this._agent.onWebviewReady();
@@ -191,10 +198,14 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
             });
 
             // Persist to backend then do a full authoritative refresh.
+            // A failure is reported (V2-T): the lesson stays completed here, but not in the account.
             ProgressService.getInstance()
               .recordLessonComplete(domain.domain_id, data.id)
-              .then(() => this._refreshBackendData())
-              .catch(() => { });
+              .then(() => this._refreshBackendData(), (err) => {
+                this.logger.log('recordLessonComplete failed', err);
+                vscode.window.showWarningMessage(`Lesson ${data.id} is completed on this computer, but it could not be saved to your account: ${errorText(err)}`);
+              })
+              .catch(err => this.logger.log('refresh after completeLesson failed', err));
 
             this.updateDetection();
             vscode.window.showInformationMessage(`Lesson ${data.id} completed! 🎉`);
@@ -217,26 +228,30 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
               feedback: result.feedback
             });
             // Persist attempt to backend (non-blocking), include editor code as context
+            // A failure shows under the exercise's feedback (V2-T).
             PracticeService.getInstance()
               .recordAttempt(data.id, domain.domain_id, result.success, text)
-              .catch(() => { });
+              .catch((err) => {
+                this.logger.log('recordAttempt failed', err);
+                this._view?.webview.postMessage({ type: 'exerciseSaveFailed', exerciseId: data.id, error: `This attempt was not saved to your account: ${errorText(err)}` });
+              });
           }
           break;
         }
         case 'login': {
-          await this.logger.wrap(async () => {
-            const auth = AuthService.getInstance();
-            await auth.login();
-            this._sendAuthStatus();
-          }, 'webview login');
+          try {
+            await this.logger.wrap(() => AuthService.getInstance().login(), 'Sign-in');
+          } finally {
+            this._sendAuthStatus();   // also after a failure: the webview leaves its "checking" state
+          }
           break;
         }
         case 'logout': {
-          await this.logger.wrap(async () => {
-            const auth = AuthService.getInstance();
-            await auth.logout();
+          try {
+            await this.logger.wrap(() => AuthService.getInstance().logout(), 'Sign-out');
+          } finally {
             this._sendAuthStatus();
-          }, 'webview logout');
+          }
           break;
         }
         case 'getAuthStatus': {
@@ -250,21 +265,22 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
             this._keyModelStatus = undefined;
             await this._refreshBackendData();
           } catch (err: any) {
-            // The message is the backend's error text; it never contains the key.
-            const text = String(err?.message || 'The key could not be saved.').replace(/^HTTP \d+: /, '');
-            let error = text;
-            try { error = JSON.parse(text).error || text; } catch { /* plain text */ }
-            this._view?.webview.postMessage({ type: 'apiKeyAddResult', ok: false, error: String(error).slice(0, 300) });
+            // The backend's error text and code (it never contains the key).
+            const { message, code } = describeError(err);
+            this._view?.webview.postMessage({ type: 'apiKeyAddResult', ok: false, error: message.slice(0, 300), code });
           }
           break;
         }
         case 'apiKeyModels': {
           // Settings add-key form (V2-F7): which models does the pasted key offer? Validates the key too.
-          this._checkKeyModels(data).catch(err => this.logger.log('apiKeyModels failed', err));
+          this._checkKeyModels(data).catch((err) => {
+            this.logger.log('apiKeyModels failed', err);
+            this._view?.webview.postMessage({ type: 'apiKeyModelsResult', requestId: Number(data?.requestId), ok: false, error: errorText(err) });
+          });
           break;
         }
         case 'apiKeyUpdateModel': {
-          this._updateKeyModel(data).catch(err => this.logger.log('apiKeyUpdateModel failed', err));
+          this._updateKeyModel(data).catch(err => this.logger.report('Changing the key\'s model', err));
           break;
         }
         case 'agentMode': {
@@ -272,34 +288,39 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'agentStart': {
-          this._agent.start(data.goal, data.apiKeyId).catch(err => this.logger.log('agentStart failed', err));
+          this._agent.start(data.goal, data.apiKeyId).catch(err => this.logger.report('Starting the agent', err));
           break;
         }
         case 'agentCancel': {
-          this._agent.cancel().catch(err => this.logger.log('agentCancel failed', err));
+          this._agent.cancel().catch(err => this.logger.report('Cancelling the agent', err));
           break;
         }
         case 'agentShowDiff': {
-          this._agent.showDiff().catch(err => this.logger.log('agentShowDiff failed', err));
+          this._agent.showDiff().catch(err => this.logger.report('Opening the agent\'s diff', err));
           break;
         }
         case 'agentAccept': {
-          this._agent.accept().catch(err => this.logger.log('agentAccept failed', err));
+          this._agent.accept().catch(err => this.logger.report('Applying the agent\'s proposal', err));
           break;
         }
         case 'agentReject': {
-          this._agent.reject().catch(err => this.logger.log('agentReject failed', err));
+          this._agent.reject().catch(err => this.logger.report('Rejecting the agent\'s proposal', err));
           break;
         }
         case 'agentRerun': {
-          this._agent.rerun().catch(err => this.logger.log('agentRerun failed', err));
+          this._agent.rerun().catch(err => this.logger.report('Re-running the agent', err));
           break;
         }
         case 'deleteApiKey': {
-          await this.logger.wrap(async () => {
+          // Shown inline in the Settings key list (V2-T): the backend's error text and code.
+          try {
             await ApiKeyService.getInstance().deleteKey(data.id);
-            await this._refreshBackendData();
-          }, 'deleteApiKey');
+            this._view?.webview.postMessage({ type: 'apiKeyDeleteResult', id: data.id, ok: true });
+          } catch (err) {
+            this.logger.log('deleteApiKey failed', err);
+            this._view?.webview.postMessage({ type: 'apiKeyDeleteResult', id: data.id, ok: false, error: `The key could not be removed: ${errorText(err)}` });
+          }
+          await this._refreshBackendData().catch(err => this.logger.log('refresh after deleteApiKey failed', err));
           break;
         }
         case 'applyTemplate': {
@@ -336,7 +357,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 isError: true,
               });
             }
-          }, 'chatMessage');
+          }, 'Chat');
           break;
         }
         case 'extractRefresh': {
@@ -356,25 +377,39 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         }
         case 'revealLine': {
           // A mapped gate was clicked in Canvas: jump to its line.
-          this._lines.reveal(String(data.uri ?? ''), Number(data.line)).catch(err => this.logger.log('revealLine failed', err));
+          this._lines.reveal(String(data.uri ?? ''), Number(data.line)).catch(err => this.logger.report('Jumping to the gate\'s line', err));
           break;
         }
         case 'parametersSave': {
           // The strip's values for one file (null clears it): remembered across VS Code restarts (D3).
-          this._parameters.save(data.uri, data.data).catch(err => this.logger.log('parametersSave failed', err));
+          this._parameters.save(data.uri, data.data).catch(err => this.logger.report('Saving the parameter values', err));
           break;
         }
         case 'targetSave': {
           // The Analyze Target switch (V2 spec §8): remembered across VS Code restarts, per workspace.
-          this._target.save(data.target).catch(err => this.logger.log('targetSave failed', err));
+          this._target.save(data.target).catch(err => this.logger.report('Saving the Target choice', err));
+          break;
+        }
+        case 'analyzeCardsSave': {
+          // X-1: a card was expanded or collapsed; remembered across VS Code restarts, per workspace.
+          this._cards.save(data.cards).catch(err => this.logger.report('Saving the Analyze card layout', err));
           break;
         }
         case 'devicesFetch': {
-          this._fetchDevices().catch(err => this.logger.log('devicesFetch failed', err));
+          this._fetchDevices().catch((err) => {
+            this.logger.log('devicesFetch failed', err);
+            const { message, code } = describeError(err);
+            this._view?.webview.postMessage({ type: 'devicesResult', ok: false, error: message, code });
+          });
           break;
         }
         case 'analyzeRun': {
-          this._runAnalyze(data).catch(err => this.logger.log('analyzeRun failed', err));
+          // An unexpected failure still ends the card's "Running…" state with the reason (V2-T).
+          this._runAnalyze(data).catch((err) => {
+            this.logger.log('analyzeRun failed', err);
+            const { message, code } = describeError(err);
+            this._view?.webview.postMessage({ type: 'analyzeResult', requestId: String(data?.requestId ?? ''), op: data?.op, ok: false, error: message, code });
+          });
           break;
         }
         case 'analyzeCancel': {
@@ -384,7 +419,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         }
         case 'inspectRun': {
           // Canvas Step mode (V2 spec §4): one /inspect request for the selected circuit.
-          this._inspector.run(data).catch(err => this.logger.log('inspectRun failed', err));
+          this._inspector.run(data).catch((err) => {
+            this.logger.log('inspectRun failed', err);
+            const { message, code } = describeError(err);
+            this._view?.webview.postMessage({ type: 'inspectResult', requestId: data?.requestId, uri: data?.uri, circuit: data?.circuit, ok: false, error: message, code });
+          });
           break;
         }
         case 'inspectCancel': {
@@ -643,9 +682,18 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         : Promise.resolve([] as string[]),
     ]);
 
+    // V2-T (T2): nothing fails silently. The key list's failure is shown in Settings (`apiKeysError`); the Learn
+    // data falls back to local progress, and its failures go to the "Quantum Studio Errors" output channel.
+    const loads = { practiceAttempts: attempts, struggleMetrics: struggle, dailyChallenge: challenge, streak, lessonProgress };
+    for (const [name, r] of Object.entries(loads)) {
+      if (r.status === 'rejected') this.logger.log(`Loading ${name} failed`, r.reason);
+    }
+    if (apiKeys.status === 'rejected') this.logger.log('Loading the API keys failed', apiKeys.reason);
+
     this._view.webview.postMessage({
       type: 'backendData',
       apiKeys: apiKeys.status === 'fulfilled' ? apiKeys.value : [],
+      apiKeysError: apiKeys.status === 'rejected' ? `Your API keys could not be loaded: ${errorText(apiKeys.reason)}` : null,
       practiceAttempts: attempts.status === 'fulfilled' ? attempts.value : [],
       struggleMetrics: struggle.status === 'fulfilled' ? struggle.value : [],
       dailyChallenge: challenge.status === 'fulfilled' ? challenge.value : null,
@@ -653,7 +701,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       lessonProgress: lessonProgress.status === 'fulfilled' ? lessonProgress.value : [],
       lessonProgressDomain: learnDomainId ?? null,
     });
-    if (apiKeys.status === 'fulfilled') this._refreshKeyModelStatus(apiKeys.value).catch(() => { });
+    if (apiKeys.status === 'fulfilled') this._refreshKeyModelStatus(apiKeys.value).catch(err => this.logger.log('Checking the saved keys\' models failed', err));
   }
 
   /**
@@ -669,6 +717,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       await Promise.all(keys.map(async k => {
         const res = await this._agentApi.modelsForSavedKey(String(k.id));
         if (res.ok) statuses[String(k.id)] = { storedModelAvailable: res.data.storedModelAvailable !== false, models: res.data.models, source: res.data.source };
+        else this.logger.log(`Checking the model of key ${String(k.id)} failed: ${res.error} (${res.code})`);
       }));
       this._keyModelStatus = { at: Date.now(), ids, statuses };
     }
@@ -1307,6 +1356,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 case 'exerciseResult':
                     handleExerciseResult(msg);
                     break;
+                case 'exerciseSaveFailed':
+                    handleExerciseSaveFailed(msg);
+                    break;
                 case 'authChecking':
                     handleAuthChecking();
                     break;
@@ -1440,7 +1492,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         function handleBackendData(msg) {
             // API Keys: Settings list and the Chat key selector (api-keys.js, DOM nodes only).
             window.apiKeys = msg.apiKeys || [];
-            if (window.apiKeysView) window.apiKeysView.renderKeys(window.apiKeys);
+            if (window.apiKeysView) window.apiKeysView.renderKeys(window.apiKeys, msg.apiKeysError || null);
 
             // Practice Attempts
             const attCard = document.getElementById('attempts-card');
@@ -1632,6 +1684,17 @@ function showDetail(msg) {
   }
 }
 
+        // V2-T: the attempt was checked here but not saved to the account; shown under its feedback (text only).
+        function handleExerciseSaveFailed(msg) {
+            const fb = document.getElementById('fb-' + msg.exerciseId);
+            if (!fb) return;
+            const note = document.createElement('div');
+            note.className = 'feedback-note';
+            note.setAttribute('role', 'alert');
+            note.textContent = String(msg.error || 'This attempt was not saved to your account.');
+            fb.appendChild(note);
+        }
+
         function handleExerciseResult(msg) {
             const fb = document.getElementById('fb-' + msg.exerciseId);
             if (!fb) return;
@@ -1799,6 +1862,7 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
   <script src="${mediaJs('target-model.js')}"></script>
   <script src="${mediaJs('device-map.js')}"></script>
   <script src="${mediaJs('param-strip.js')}"></script>
+  <script src="${mediaJs('card-collapse.js')}"></script>
   <script src="${mediaJs('analyze.js')}"></script>
   <script src="${mediaJs('inspector-model.js')}"></script>
   <script src="${mediaJs('inspector.js')}"></script>
