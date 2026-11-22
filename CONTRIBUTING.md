@@ -35,7 +35,7 @@ In VS Code: press `F5` to open an Extension Development Host window with the ext
 
 ### 5. Run the Backend
 
-The extension talks to a backend on `http://localhost:3000` (hardcoded for now). Set it up once by following the [backend README, Getting Started](../quantum-studio-backend/README.md#-getting-started) (`.env`, `docker compose up -d`, runner, migrations, Keycloak), then start it with `npm start` in the backend folder. Check it with `curl http://localhost:3000/health`.
+The extension talks to the backend at the `quantumStudio.backendUrl` setting (default `http://localhost:3000`). Set it up once by following the [backend README, Getting Started](../quantum-studio-backend/README.md#-getting-started) (`.env`, `docker compose up -d`, runner, migrations, Keycloak), then start it with `npm start` in the backend folder. Check it with `curl http://localhost:3000/health`.
 
 ---
 
@@ -100,7 +100,9 @@ try {
 
 ### Logging
 
-Use `console.log/error/warn` for diagnostics (while debugging they appear in the Debug Console of the Extension Development Host). Errors that a user should be able to report go through `ErrorLogger`, which writes to the **Quantum Studio Errors** output channel:
+Use `console.log/error/warn` for diagnostics (while debugging they appear in the Debug Console of the Extension Development Host). Errors that a user should be able to report go through `ErrorLogger`, which writes to the **Quantum Studio Errors** output channel.
+
+**No silent failures** (V2-T): a backend call made from a user action must show its failure. Prefer an inline message where the action happened (post an error result to the webview and render it with `textContent`); otherwise call `logger.report('What the user did', err)`, which logs it and shows a notification with the backend's error text and code (`describeError()` in `UserErrors.ts`). `logger.wrap(fn, context)` does the same for a wrapped function. Never `catch(() => {})` a user action; background work (polling, live extraction) may log to the output channel instead.
 
 ```typescript
 console.log('Circuit extraction started');
@@ -121,17 +123,13 @@ Services handle business logic and backend communication.
 ```typescript
 import * as vscode from 'vscode';
 
-export interface MyServiceConfig {
-  backendUrl: string;
-  timeout: number;
-}
+import { backendUrl, analyzeTimeoutMs } from './ExtensionConfig';
 
 export class MyService {
-  constructor(private config: MyServiceConfig) {}
-
   async doSomething(): Promise<string> {
-    // Implementation
-    return 'result';
+    // Read the settings on every call (never cache them): a changed setting then applies without a reload.
+    const res = await fetch(`${backendUrl()}/health`, { signal: AbortSignal.timeout(analyzeTimeoutMs()) });
+    return res.statusText;
   }
 }
 ```
@@ -142,10 +140,7 @@ Register in `extension.ts`:
 import { MyService } from './services/MyService';
 
 export function activate(context: vscode.ExtensionContext) {
-  // The backend URL is currently a hardcoded constant (http://localhost:3000)
-  // in each service; it is not a VS Code setting yet.
-  const config = { backendUrl: 'http://localhost:3000', timeout: 5000 };
-  const myService = new MyService(config);
+  const myService = new MyService();
   
   context.subscriptions.push(
     vscode.commands.registerCommand('quantum-studio.myCommand', () => {
@@ -204,7 +199,7 @@ For new backend endpoints:
 Protected endpoints need the user's Keycloak token, which `TokenManager` keeps in SecretStorage. Don't read it or build an `Authorization` header yourself: call `authFetch(path, init)` from `AuthService.ts`, which adds the header, refreshes an expiring token and retries once after a 401/403. It throws `NotAuthenticatedError` when the user is signed out and `BackendUnavailableError` when a refresh can't reach the backend; a response that is still 401/403 after the retry means "signed out" (`CircuitExtractorService` maps it to `NOT_AUTHENTICATED`).
 
 ```typescript
-// authFetch targets the backend (currently the hardcoded http://localhost:3000, there is no setting yet).
+// authFetch targets the quantumStudio.backendUrl setting (read per request). Never hardcode a backend URL.
 import { authFetch } from './AuthService';
 
 export class MyBackendService {
