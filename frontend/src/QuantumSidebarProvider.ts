@@ -1101,8 +1101,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
             <div class="dev-contact">
                 <div class="dev-contact-title">Developer & Support</div>
                 <div class="dev-info">
-                    👤 <b>Anirudha Bhagwat</b><br>
-                    📧 <span class="dev-email">support@quantumstudio.dev</span><br>
+                    👤 <b>Anirudha Joshi</b><br>
+                    📧 <span class="dev-email">anijgdsc2023@gmail.com</span><br>
                     <div class="dev-footer">Quantum Studio • Built with ❤️</div>
                 </div>
             </div>
