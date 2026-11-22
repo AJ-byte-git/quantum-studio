@@ -37,3 +37,6 @@ The first public preview. Quantum Studio needs its self-hosted backend to do any
 - Fake-device runs are limited to 10 qubits (Optimize 15) and 2,000 shots.
 - Chat and Agent depend on your Gemini key's quota.
 - Real IBM hardware is not supported.
+
+### Development history
+Older commit messages mention milestones such as V1, V2-GA, V2-F1…F7, V2-AUTH and V2-T. They are internal labels: V1 is the initial UI, and the V2-* labels together make up the features listed above.
