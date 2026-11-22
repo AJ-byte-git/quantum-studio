@@ -1,4 +1,4 @@
-import { AuthService, authFetch } from './AuthService';
+import { AuthService, authFetch, HttpStatusError } from './AuthService';
 
 export interface StruggleMetric {
     concept_id: string;
@@ -48,23 +48,20 @@ export class ProgressService {
     }
 
     /**
-     * Record a lesson as completed on the backend (fire-and-forget friendly).
-     * Silently ignores network errors so local state is always the source of truth offline.
+     * Record a lesson as completed on the backend. The lesson is already completed locally (the local state is the
+     * fallback offline); a failure rejects so the caller can tell the user it was not saved (V2-T).
      */
     public async recordLessonComplete(domainId: string, lessonId: string): Promise<void> {
         const auth = AuthService.getInstance();
         if (!auth.currentUser) return;
 
-        try {
-            const res = await authFetch('/api/progress/learn', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                body: JSON.stringify({ lesson_id: lessonId, domain_id: domainId }),
-            });
-            await res.arrayBuffer(); // drain
-        } catch {
-            // never reject — local state is fallback
-        }
+        const res = await authFetch('/api/progress/learn', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ lesson_id: lessonId, domain_id: domainId }),
+        });
+        const body = await res.text();
+        if (!res.ok) throw new HttpStatusError(res.status, body);
     }
 
     /** Reorder a list of concept IDs based on the user's adaptive path (weak areas first). */

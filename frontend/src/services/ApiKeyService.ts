@@ -1,7 +1,5 @@
 import * as vscode from 'vscode';
-import { AuthService, authFetch } from './AuthService';
-
-const BACKEND_URL = 'http://localhost:3000';
+import { AuthService, authFetch, HttpStatusError } from './AuthService';
 
 export interface ApiKey {
     id: string;
@@ -52,7 +50,7 @@ export class ApiKeyService {
         if (res.status >= 200 && res.status < 300) {
             try { return JSON.parse(data); } catch { throw new Error('Invalid JSON'); }
         }
-        throw new Error(`HTTP ${res.status}: ${data}`);
+        throw new HttpStatusError(res.status, data);   // the backend's error text and code (V2-T)
     }
 
     /** Remove an API key by ID. */
@@ -62,6 +60,6 @@ export class ApiKeyService {
             headers: { 'Accept': 'application/json' },
         });
         if (res.status >= 200 && res.status < 300) return;
-        throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        throw new HttpStatusError(res.status, await res.text());
     }
 }

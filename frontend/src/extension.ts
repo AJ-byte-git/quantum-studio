@@ -7,6 +7,7 @@ import { TelemetryService } from './services/TelemetryService';
 import { ErrorLogger } from './services/ErrorLogger';
 import { AuthService } from './services/AuthService';
 import { ProjectService } from './services/ProjectService';
+import * as extensionConfig from './services/ExtensionConfig';
 import { PythonPathResolver } from './services/PythonPathResolver';
 import { ASK_CHAT_COMMAND, DiagnosticsCodeActionProvider, buildChatQuestion } from './services/DiagnosticsController';
 import { AGENT_SCHEME, AGENT_ACCEPT_COMMAND, AGENT_REJECT_COMMAND } from './services/AgentController';
@@ -27,16 +28,16 @@ export async function activate(context: vscode.ExtensionContext) {
 	telemetry.logActivation();
 
 	// ── Activation Flow ──────────────────────────────────────────────────────
-	const activationUser = await authService.initialize(context).catch(() => null);
+	const activationUser = await authService.initialize(context).catch((err) => { logger.log('Sign-in check at start-up failed', err); return null; });
 	if (activationUser) {
 		vscode.window.setStatusBarMessage(`$(check) Signed in as ${activationUser.name}`, 5000);
 		// Auto-sync current workspace folder(s) to backend
-		ProjectService.getInstance().syncWorkspace().catch(() => { });
+		ProjectService.getInstance().syncWorkspace().catch((err) => logger.log('Workspace sync failed', err));
 	}
 
 	await logger.wrap(async () => {
 		await registry.initialize();
-	}, 'Registry Initialization');
+	}, 'Loading the lessons and gates');
 
 	const provider = new QuantumSidebarProvider(context.extensionUri, registry, context);
 	const hoverProvider = new QuantumHoverProvider(registry);
@@ -129,7 +130,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand('quantum-studio.helloWorld', () => {
 			logger.wrap(async () => {
 				vscode.window.showInformationMessage('Hello World from Quantum Studio!');
-			}, 'helloWorld command');
+			}, 'Hello World');
 		}),
 
 		vscode.commands.registerCommand('quantum-studio.healthCheck', () => {
@@ -138,14 +139,14 @@ export async function activate(context: vscode.ExtensionContext) {
 				const disabled = registry.getDisabledDomains();
 				const disabledStr = disabled.length ? ` | Disabled: ${disabled.join(', ')}` : '';
 				vscode.window.showInformationMessage(`Quantum Studio ✓ — Domains: ${domains || 'None'}${disabledStr}`);
-			}, 'healthCheck command');
+			}, 'Health check');
 		}),
 
 		vscode.commands.registerCommand('quantum-studio.showDocumentation', (id: string, type: 'gate' | 'lesson') => {
 			logger.wrap(async () => {
 				vscode.commands.executeCommand('quantum-studio-sidebar.focus');
 				provider.showDocumentation(id, type);
-			}, 'showDocumentation command');
+			}, 'Opening the documentation');
 		}),
 
 		// Phase 9: Domain enable / disable toggle
@@ -165,7 +166,7 @@ export async function activate(context: vscode.ExtensionContext) {
 					provider.updateDetection();
 					vscode.window.showInformationMessage(`${pick.label} toggled.`);
 				}
-			}, 'toggleDomain command');
+			}, 'Toggling a domain');
 		}),
 
 		vscode.commands.registerCommand('quantum-studio.resetProgress', async () => {
@@ -184,20 +185,20 @@ export async function activate(context: vscode.ExtensionContext) {
 						vscode.window.showInformationMessage(`Progress reset for ${pick.label}.`);
 					}
 				}
-			}, 'resetProgress command');
+			}, 'Resetting progress');
 		}),
 
 		// Auth commands
 		vscode.commands.registerCommand('quantum-studio.login', async () => {
 			await logger.wrap(async () => {
 				await authService.login();
-			}, 'login command');
+			}, 'Sign-in');
 		}),
 
 		vscode.commands.registerCommand('quantum-studio.logout', async () => {
 			await logger.wrap(async () => {
 				await authService.logout();
-			}, 'logout command');
+			}, 'Sign-out');
 		}),
 
 		// Title-bar gear + Command Palette "Quantum Studio: Open Settings" (spec §2.4)
@@ -216,7 +217,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			provider.onAuthChanged(!!user);
 			// On sign-in, sync workspace; on sign-out do nothing
 			if (user) {
-				ProjectService.getInstance().syncWorkspace().catch(() => { });
+				ProjectService.getInstance().syncWorkspace().catch((err) => logger.log('Workspace sync failed', err));
 			}
 		})
 	);
@@ -226,10 +227,24 @@ export async function activate(context: vscode.ExtensionContext) {
 		authService.onAvailabilityChanged(() => provider.refreshAuthStatus())
 	);
 
+	// Settings (V2-T): quantumStudio.backendUrl and quantumStudio.timeouts.* apply without a reload. Requests read
+	// them each time; a new backend URL keeps the stored tokens and checks the sign-in again (the UI follows
+	// through onAuthChanged). Either change re-runs the timeout layering check.
+	context.subscriptions.push(
+		extensionConfig.onDidChange((change) => {
+			if (change.backendUrl) {
+				authService.recheckAfterBackendChange().catch((err) => logger.log('Backend URL change: sign-in re-check failed', err));
+			}
+			void extensionConfig.checkLayering();
+		})
+	);
+	// Extension timeout > backend timeout: warn once if not (reads the backend's unauthenticated /health).
+	void extensionConfig.checkLayering();
+
 	// Re-sync when workspace folders change (folder opened/closed)
 	context.subscriptions.push(
 		vscode.workspace.onDidChangeWorkspaceFolders(() => {
-			ProjectService.getInstance().syncWorkspace().catch(() => { });
+			ProjectService.getInstance().syncWorkspace().catch((err) => logger.log('Workspace sync failed', err));
 		})
 	);
 

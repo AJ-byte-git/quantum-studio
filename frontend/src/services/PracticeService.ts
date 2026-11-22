@@ -1,4 +1,4 @@
-import { AuthService, authFetch } from './AuthService';
+import { AuthService, authFetch, HttpStatusError } from './AuthService';
 
 export interface PracticeAttempt {
     exercise_id: string;
@@ -54,6 +54,6 @@ export class PracticeService {
             }),
         });
         if (res.status >= 200 && res.status < 300) return;
-        throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        throw new HttpStatusError(res.status, await res.text());   // the caller shows it (V2-T)
     }
 }

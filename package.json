@@ -79,6 +79,28 @@
           "items": { "type": "string" },
           "default": [],
           "description": "Rule ids to mute in the editor, the Problems panel and the Monitor tab. Known ids: gate-after-measure, clbit-overwritten, measure-untouched, unused-qubit, depth, double-measure, measure-all-extra-register, condition-without-measure, compose-width, runtime-error."
+        },
+        "quantumStudio.backendUrl": {
+          "type": "string",
+          "default": "http://localhost:3000",
+          "pattern": "^\\s*https?://[^/?#@\\s]+/*\\s*$",
+          "patternErrorMessage": "Use http(s)://host[:port] only: no path, query or credentials.",
+          "markdownDescription": "Where the Quantum Studio backend API runs: `http(s)://host[:port]`, no path (a trailing `/` is ignored). Takes effect at once: your sign-in is kept and checked again against the new address. An invalid value falls back to `http://localhost:3000`.",
+          "scope": "machine-overridable"
+        },
+        "quantumStudio.timeouts.extractMs": {
+          "type": "integer",
+          "default": 10000,
+          "minimum": 1000,
+          "maximum": 180000,
+          "markdownDescription": "How long the extension waits for circuit extraction (Monitor, Canvas, diagnostics), in milliseconds. Keep it longer than the backend's `EXTRACT_TIMEOUT_MS` (default 8000), which is longer than the runner's own 5 s limit; the extension warns once if it is not."
+        },
+        "quantumStudio.timeouts.analyzeMs": {
+          "type": "integer",
+          "default": 30000,
+          "minimum": 1000,
+          "maximum": 900000,
+          "markdownDescription": "How long the extension waits for an analysis (Analyze cards, Step mode, the device list), in milliseconds. Keep it longer than the backend's `ANALYZE_TIMEOUT_MS` (default 25000), which is longer than the runner's own 20 s limit; the extension warns once if it is not."
         }
       }
     },

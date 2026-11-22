@@ -1,4 +1,5 @@
 import { authFetch, BackendUnavailableError, NotAuthenticatedError } from './AuthService';
+import { errorText } from './UserErrors';
 import * as errorRef from './errorReference.json';
 
 /**
@@ -56,7 +57,7 @@ export class AIService {
         } catch (err: any) {
             if (err instanceof NotAuthenticatedError) throw new Error('Not authenticated');
             if (err instanceof BackendUnavailableError) throw new Error(err.message);
-            throw new Error(err?.message || 'Network error');
+            throw new Error(errorText(err));   // e.g. "Cannot reach the Quantum Studio backend at … (ECONNREFUSED)" (V2-T)
         }
 
         const data = await res.text();
