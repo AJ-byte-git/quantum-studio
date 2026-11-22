@@ -78,6 +78,8 @@ Long runs show a **Cancel** link.
 - **Context toggle**: lets the assistant see your current code and circuit
 - **Socratic mode**: guided learning through hints and questions
 - **Streak counter** for daily practice
+- **Agent mode** (`Ask | Agent` toggle): give a goal for the active Qiskit file; the agent edits it, checks the edit with the simulator (extraction, simulation, statevector, diagnostics, equivalence) within fixed caps, and shows a diff you Accept or Reject. Nothing is applied without Accept, and one Ctrl+Z undoes it
+- **Privacy**: your file's text is sent to Google Gemini (with your own key) only when you use Ask or Agent
 
 ### Learn
 - **Roadmap**: structured curriculum with progress indicators and an adaptive mode
@@ -86,7 +88,7 @@ Long runs show a **Cancel** link.
 - **Attempt History**: your previous attempts
 
 ### Settings
-Opened from the gear in the title bar. Sign in or out, manage your encrypted AI API keys, and find the developer contact.
+Opened from the gear in the title bar. Sign in or out, manage your encrypted AI API keys (paste a Gemini key and pick a model from the ones the key offers; Flash-Lite is the default because its free tier allows the most requests), and find the developer contact.
 
 ---
 
@@ -370,6 +372,8 @@ The extension connects to `quantum-studio-backend` via HTTP:
 | `/api/circuit/simulate`, `/statevector`, `/noise`, `/optimize` | POST | Analyze tab cards |
 | `/api/circuit/devices` | GET | The fake IBM devices for the Target switch; `simulate`, `noise` and `optimize` take a `target` |
 | `/api/ai/chat` | POST | AI chat |
+| `/api/ai/agent` (+ `GET`/`DELETE /:runId`) | POST | Agent mode runs |
+| `/api/ai/models` | POST / GET | Models a Gemini key offers (Settings) |
 | `/api/practice` | POST/GET | Exercise tracking |
 | `/api/progress` | GET/POST | Learning progress |
 
