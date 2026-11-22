@@ -1,11 +1,54 @@
 # Files left out of the packaged extension (.vsix).
 #
-# Three.js (V2-F1, Canvas Step mode): the webview loads only these two build
-# files (three.module.js imports three.core.js). The rest of the package
-# (sources, examples, other builds: ~1,260 files, about 5 MB compressed) is
-# not needed at runtime.
-node_modules/three/**
+# The package ships only what runs: out/ (the compiled extension), frontend/media
+# (the webview scripts and styles), frontend/data (lessons and gates), the three
+# runtime dependencies below, package.json, README, CHANGELOG, LICENSE and the icon.
+# List what will be packaged with: node node_modules/@vscode/vsce/vsce ls
+
+# ── Sources, tests and developer files ──────────────────────────────────────
+.vscode/**
+.vscode-test/**
+.gitignore
+.vscodeignore
+eslint.config.js
+tsconfig.json
+package-lock.json
+CONTRIBUTING.md
+FRONTEND_ARCHITECTURE.md
+frontend/src/**
+frontend/test/**
+frontend/schemas/**
+images/**
+**/*.ts
+**/*.map
+*.vsix
+
+# The Marketplace icon is the 128 px file named in package.json; the 256 px copy is for the repo.
+frontend/media/marketplace-icon-256.png
+
+# ── node_modules: keep only the runtime files of the three dependencies ─────
+# Everything else (this tool chain, dev dependencies and the dependencies' own
+# dependencies, which none of the three needs at runtime) is excluded first.
+node_modules/**
+
+# @vscode/codicons: the stylesheet and its font (codicon.css loads codicon.ttf).
+!node_modules/@vscode/codicons/package.json
+!node_modules/@vscode/codicons/LICENSE
+!node_modules/@vscode/codicons/dist/codicon.css
+!node_modules/@vscode/codicons/dist/codicon.ttf
+
+# katex: the extension host calls katex.renderToString (dist/katex.js, the
+# package's "main"), and the webview loads dist/katex.min.css, which names the
+# fonts below. The webview's Chromium picks the woff2 files, so woff and ttf are left out.
+!node_modules/katex/package.json
+!node_modules/katex/LICENSE
+!node_modules/katex/dist/katex.js
+!node_modules/katex/dist/katex.min.css
+!node_modules/katex/dist/fonts/*.woff2
+
+# three: the webview imports only these two build files (three.module.js imports
+# three.core.js).
+!node_modules/three/package.json
+!node_modules/three/LICENSE
 !node_modules/three/build/three.module.js
 !node_modules/three/build/three.core.js
-!node_modules/three/LICENSE
-!node_modules/three/package.json

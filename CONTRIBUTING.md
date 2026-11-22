@@ -21,7 +21,7 @@ git checkout -b feature/your-feature-name
 
 ### 3. Set Up Development Environment
 
-You need VS Code 1.108.0 or later, **Node.js 20 LTS or newer** and npm. Because the extension is useless without its backend, you also need Docker with Compose v2 and a locally running backend (see step 5).
+You need VS Code 1.109.0 or later, **Node.js 20 LTS or newer** and npm. Because the extension is useless without its backend, you also need Docker with Compose v2 and a locally running backend (see step 5).
 
 ```bash
 npm install
@@ -35,7 +35,7 @@ In VS Code: press `F5` to open an Extension Development Host window with the ext
 
 ### 5. Run the Backend
 
-The extension talks to the backend at the `quantumStudio.backendUrl` setting (default `http://localhost:3000`). Set it up once by following the [backend README, Getting Started](../quantum-studio-backend/README.md#-getting-started) (`.env`, `docker compose up -d`, runner, migrations, Keycloak), then start it with `npm start` in the backend folder. Check it with `curl http://localhost:3000/health`.
+The extension talks to the backend at the `quantumStudio.backendUrl` setting (default `http://localhost:3000`). Set it up once by following the [backend README, Getting Started](https://github.com/AJ-byte-git/quantum-studio-backend#-getting-started) (`.env`, `docker compose up -d`, runner, migrations, Keycloak), then start it with `npm start` in the backend folder. Check it with `curl http://localhost:3000/health`.
 
 ---
 
@@ -244,7 +244,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
 Three.js is a runtime dependency pinned to an exact version (`"three": "0.186.1"`, no `^`). To upgrade it, install the new exact version (`npm install --save-exact three@<version>`), check that `node_modules/three/build/three.module.js` and `three.core.js` still exist (the webview loads exactly these two, and `.vscodeignore` keeps only them in the `.vsix`), and try Step mode in Dark, Light and High Contrast.
 
-There are no VS Code integration tests yet. `npm run test` is wired to `vscode-test`, but its `pretest` step runs `npm run lint`, which currently fails (see [Linting](#linting)), so it does not run today.
+The same applies to `katex` and `@vscode/codicons`: `.vscodeignore` keeps only the files they need at run time (see [Publishing](#-publishing)). If an upgrade moves one of those files, update `.vscodeignore`.
+
+There are no VS Code integration tests yet. `npm run test` is wired to `vscode-test` (its `pretest` step compiles and lints), but there is no test suite for it to run.
 
 ### Manual Testing Checklist
 
@@ -259,7 +261,7 @@ Before submitting PR:
 
 ### Testing Backend Integration
 
-Ensure the backend is running (full setup in the [backend README](../quantum-studio-backend/README.md#-getting-started)):
+Ensure the backend is running (full setup in the [backend README](https://github.com/AJ-byte-git/quantum-studio-backend#-getting-started)):
 
 ```bash
 # Terminal 1: backend services (PostgreSQL, Redis, Keycloak) and the Qiskit runner
@@ -297,7 +299,11 @@ npm run compile -- --noEmit
 
 ### Linting
 
-ESLint 9 and `typescript-eslint` are installed, but **lint is not configured yet**: there is no `eslint.config.js`, so `npm run lint` fails. Until a config is added there is no linter to run before committing.
+```bash
+npm run lint
+```
+
+This runs ESLint 9 with the flat config in `eslint.config.js` over the extension's TypeScript (`frontend/src`), the webview scripts (`frontend/media`) and the unit tests (`frontend/test`). It must report **0 errors**. Warnings are allowed: today they are all `@typescript-eslint/no-explicit-any` (the `any` types at JSON and network boundaries). Leave an unused argument you need to keep with a leading underscore (`_arg`).
 
 ### Commit Message Format
 
@@ -388,7 +394,7 @@ Maintainers will merge once approved.
 Title: Circuit diagram not rendering for multi-qubit circuits
 
 Environment:
-- VS Code 1.108.0
+- VS Code 1.109.0
 - macOS 14.1
 - Quantum Studio 0.0.1
 - Backend: local, commit abc1234
@@ -493,6 +499,43 @@ async extractCircuits(code: string): Promise<CircuitMetadata[]> {
 
 ---
 
+## 📦 Publishing
+
+The extension is packaged with `@vscode/vsce` (a pinned devDependency, so there is nothing to install globally). Run everything from the extension's folder. Publishing to the Marketplace is the maintainer's step; contributors only need `npm run package` to build a `.vsix` to try.
+
+### Build and inspect a package
+
+```bash
+npm run package          # compiles (vscode:prepublish), then writes quantum-studio-0.1.0.vsix
+node node_modules/@vscode/vsce/vsce ls   # list exactly which files go into it
+```
+
+`.vscodeignore` decides what ships: the compiled `out/`, `frontend/media` and `frontend/data`, the run-time files of `katex`, `@vscode/codicons` and `three`, `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE` and the icon. Sources, tests, `.vscode/`, docs and the rest of `node_modules` stay out. When you add a file the webview loads at run time, make sure it is not excluded, then check it in the `vsce ls` output.
+
+To try the `.vsix`, install it into a throw-away profile so it cannot disturb your own:
+
+```bash
+code --install-extension quantum-studio-0.1.0.vsix --user-data-dir /tmp/qs-profile --extensions-dir /tmp/qs-ext
+code --user-data-dir /tmp/qs-profile --extensions-dir /tmp/qs-ext
+```
+
+### The publisher placeholder
+
+`package.json` has `"publisher": "REPLACE-WITH-PUBLISHER-ID"` because no Marketplace publisher is registered yet. `vsce package` works with the placeholder, so the `.vsix` builds; `vsce publish` does not (the Marketplace rejects an unknown publisher). Before the first publish:
+
+1. Create a publisher at <https://marketplace.visualstudio.com/manage> and a Personal Access Token with the **Marketplace > Manage** scope (Azure DevOps, organisation: all accessible organisations).
+2. Change **one line** in `package.json`: `"publisher": "<your-publisher-id>"`.
+3. `node node_modules/@vscode/vsce/vsce login <your-publisher-id>`, then `node node_modules/@vscode/vsce/vsce publish`. (Add `--pre-release` to publish on the pre-release channel. The `"preview": true` flag already shows a "Preview" badge.)
+
+### Before a release
+
+- `npm run compile`, `npm run lint` (0 errors) and `npm run test:unit` pass.
+- The version in `package.json` and the top entry of `CHANGELOG.md` agree.
+- The README's relative links and images resolve: `vsce` rewrites them against the `repository` URL in `package.json`, so **images only show on the Marketplace once the repository is public**. The README lists the screenshots still to capture (in a comment at the top); put them in `images/`, which `.vscodeignore` keeps out of the package.
+- Packaging the extension does not rebuild or change the backend. Say in the release notes which backend version it was tested with.
+
+---
+
 ## ⚡ Quick Commands Reference
 
 ```bash
@@ -501,14 +544,11 @@ npm install              # Install dependencies
 npm run compile          # Compile TypeScript
 npm run watch            # Watch for changes
 
-# Not working yet
-npm run lint             # Fails: lint is not configured (no eslint.config.js)
-npm run test             # Fails: pretest runs lint; no tests exist yet
+npm run lint             # ESLint (0 errors expected)
+npm run test:unit        # Compile + the stubbed unit tests
 
-# Publishing
-npm run vscode:prepublish  # Compile for publication
-vsce package              # Build a .vsix (install once: npm install -g @vscode/vsce;
-                         # package.json needs a `publisher`, see README)
+# Publishing (see "Publishing" below)
+npm run package          # Build the .vsix
 
 # Cleanup
 rm -rf out/              # Remove compiled output

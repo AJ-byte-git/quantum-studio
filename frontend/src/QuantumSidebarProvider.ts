@@ -3,7 +3,6 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { DomainRegistry, DomainData } from './services/DomainRegistry';
 import { ErrorLogger } from './services/ErrorLogger';
-import { join } from 'path';
 import { AuthService } from './services/AuthService';
 import { ApiKeyService } from './services/ApiKeyService';
 import { describeError, errorText } from './services/UserErrors';

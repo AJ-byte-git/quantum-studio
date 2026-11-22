@@ -1,4 +1,3 @@
-import * as vscode from 'vscode';
 import { AuthService, authFetch, HttpStatusError } from './AuthService';
 
 export interface ApiKey {
