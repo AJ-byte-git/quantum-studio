@@ -19,6 +19,8 @@ import { DiagnosticsController } from './services/DiagnosticsController';
 import { InspectorController } from './services/InspectorController';
 import { ParameterStorage, sanitizeParameterValues } from './services/ParameterStorage';
 import { TargetStorage, sanitizeTarget } from './services/TargetStorage';
+import { AgentService } from './services/AgentService';
+import { AgentController, AGENT_SCHEME } from './services/AgentController';
 
 export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'quantum-studio-sidebar';
@@ -47,6 +49,16 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private _pendingShowSettings = false;
   /** prefillChat() arrived while the webview was hidden/unloaded; deliver once it is ready. */
   private _pendingChatPrefill: string | undefined;
+  /** Agent / model-list client (V2-F7). */
+  private readonly _agentApi = new AgentService();
+  /** Chat Agent mode: runs, polling, the proposal diff and Accept / Reject (V2 spec §10). */
+  private readonly _agent: AgentController;
+  /** The last editor that is not the agent's diff (a focused diff editor must not become "the active file"). */
+  private _lastRealEditor: vscode.TextEditor | undefined;
+  /** Canvas's selected circuit per file uri: Agent passes it as "the selected circuit". */
+  private readonly _selectedCircuits = new Map<string, string>();
+  /** Model lists of the saved keys (retired-model warning), cached for 10 minutes. */
+  private _keyModelStatus: { at: number; ids: string; statuses: Record<string, unknown> } | undefined;
 
   constructor(
     private readonly _extensionUri: vscode.Uri,
@@ -76,6 +88,37 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       this._extractor,
       msg => { this._view?.webview.postMessage(msg); },
     );
+    this._agent = new AgentController(
+      this._agentApi,
+      msg => { this._view?.webview.postMessage(msg); },
+      {
+        targetDocument: () => this._agentTarget(),
+        selectedCircuit: uri => this._selectedCircuits.get(uri),
+        onRunFinished: () => { this._keyModelStatus = undefined; this._refreshBackendData().catch(() => { }); },
+      },
+    );
+    this._lastRealEditor = vscode.window.activeTextEditor;
+  }
+
+  /** The Agent controller (extension.ts registers its diff provider and the diff title-bar commands). */
+  public get agent(): AgentController { return this._agent; }
+
+  /** The active editor, ignoring the agent's diff editor (then the last real editor). */
+  private _activeEditor(): vscode.TextEditor | undefined {
+    const editor = vscode.window.activeTextEditor;
+    if (editor && editor.document.uri.scheme !== AGENT_SCHEME) return editor;
+    return editor ? this._lastRealEditor : undefined;
+  }
+
+  /** The file Agent mode works on: the active Qiskit file. */
+  private _agentTarget(): { doc: vscode.TextDocument } | { hint: string } {
+    const doc = this._activeEditor()?.document;
+    if (!doc || doc.isClosed) return { hint: 'Agent mode works on the active file. Open a Qiskit .py file.' };
+    const text = doc.getText();
+    if (doc.languageId !== 'python' || !this.detectDomain(text)) return { hint: 'Agent mode works on Qiskit files. The active file has no Qiskit code.' };
+    if (/\b(from|import)\s+cirq\b/.test(text) && !/\b(from|import)\s+qiskit\b/.test(text)) return { hint: 'Agent mode supports Qiskit files only.' };
+    if (!AuthService.getInstance().currentUser) return { hint: 'Sign in to use Agent mode.' };
+    return { doc };
   }
   private logger: ErrorLogger;
 
@@ -115,6 +158,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           this._view?.webview.postMessage({ type: 'targetState', target: this._target.get() });
           this._flushPendingShowSettings();
           this._flushPendingChatPrefill();
+          this._agent.onWebviewReady();
           break;
         }
         case 'openLesson': {
@@ -200,10 +244,55 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'addApiKey': {
-          await this.logger.wrap(async () => {
+          try {
             await ApiKeyService.getInstance().addKey(data.provider, data.secretKey, data.label, data.model);
+            this._view?.webview.postMessage({ type: 'apiKeyAddResult', ok: true });
+            this._keyModelStatus = undefined;
             await this._refreshBackendData();
-          }, 'addApiKey');
+          } catch (err: any) {
+            // The message is the backend's error text; it never contains the key.
+            const text = String(err?.message || 'The key could not be saved.').replace(/^HTTP \d+: /, '');
+            let error = text;
+            try { error = JSON.parse(text).error || text; } catch { /* plain text */ }
+            this._view?.webview.postMessage({ type: 'apiKeyAddResult', ok: false, error: String(error).slice(0, 300) });
+          }
+          break;
+        }
+        case 'apiKeyModels': {
+          // Settings add-key form (V2-F7): which models does the pasted key offer? Validates the key too.
+          this._checkKeyModels(data).catch(err => this.logger.log('apiKeyModels failed', err));
+          break;
+        }
+        case 'apiKeyUpdateModel': {
+          this._updateKeyModel(data).catch(err => this.logger.log('apiKeyUpdateModel failed', err));
+          break;
+        }
+        case 'agentMode': {
+          this._agent.setMode(data.mode);
+          break;
+        }
+        case 'agentStart': {
+          this._agent.start(data.goal, data.apiKeyId).catch(err => this.logger.log('agentStart failed', err));
+          break;
+        }
+        case 'agentCancel': {
+          this._agent.cancel().catch(err => this.logger.log('agentCancel failed', err));
+          break;
+        }
+        case 'agentShowDiff': {
+          this._agent.showDiff().catch(err => this.logger.log('agentShowDiff failed', err));
+          break;
+        }
+        case 'agentAccept': {
+          this._agent.accept().catch(err => this.logger.log('agentAccept failed', err));
+          break;
+        }
+        case 'agentReject': {
+          this._agent.reject().catch(err => this.logger.log('agentReject failed', err));
+          break;
+        }
+        case 'agentRerun': {
+          this._agent.rerun().catch(err => this.logger.log('agentRerun failed', err));
           break;
         }
         case 'deleteApiKey': {
@@ -224,7 +313,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         }
         case 'chatMessage': {
           await this.logger.wrap(async () => {
-            const editor = vscode.window.activeTextEditor;
+            const editor = this._activeEditor();
             const code = editor ? editor.document.getText() : '';
             try {
               const result = await AIService.getInstance().chat(
@@ -261,6 +350,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         case 'circuitSelected': {
           // Canvas's selected circuit (V2 spec §5): drives the gutter hints.
           this._lines.onCircuitSelected(String(data.uri ?? ''), typeof data.name === 'string' ? data.name : null);
+          if (typeof data.name === 'string' && data.name) this._selectedCircuits.set(String(data.uri ?? ''), data.name);
+          else this._selectedCircuits.delete(String(data.uri ?? ''));
           break;
         }
         case 'revealLine': {
@@ -316,9 +407,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         this._runLiveNow();
         this._flushPendingShowSettings();
         this._flushPendingChatPrefill();
+        this._agent.setVisible(true);
       } else {
         // A hidden webview view is unloaded with its Step state: drop the step mark.
         this._inspector.onWebviewReset();
+        // Agent runs are polled only while the view is visible (F7-3); the run goes on in the backend.
+        this._agent.setVisible(false);
       }
     });
 
@@ -332,13 +426,14 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
   /** Python file + quantum domain detected + signed in (handoff §6.3). */
   private _isLiveEligible(doc: vscode.TextDocument): boolean {
-    return doc.languageId === 'python'
+    return doc.uri.scheme !== AGENT_SCHEME
+      && doc.languageId === 'python'
       && !!this.detectDomain(doc.getText())
       && !!AuthService.getInstance().currentUser;
   }
 
   private _runLiveNow(opts: { force?: boolean } = {}): void {
-    const doc = vscode.window.activeTextEditor?.document;
+    const doc = this._activeEditor()?.document;
     if (doc) this._live.runNow(doc, opts);
   }
 
@@ -350,6 +445,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
   /** Called from extension.ts when the active editor changes. */
   public onActiveEditorChanged(editor: vscode.TextEditor | undefined): void {
+    // The agent's diff editor is not a file the user works on: keep the current one.
+    if (editor?.document.uri.scheme === AGENT_SCHEME) return;
+    this._lastRealEditor = editor;
     this._postActiveFile(editor);
     if (editor) this._live.runNow(editor.document);
   }
@@ -361,6 +459,8 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     } else {
       this._live.reset();
       this._inspector.reset();
+      this._agent.reset();
+      this._keyModelStatus = undefined;
     }
   }
 
@@ -411,7 +511,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   /** Posts `activeFile` for the given (default: active) editor, if it changed. */
-  private _postActiveFile(editor: vscode.TextEditor | undefined = vscode.window.activeTextEditor): void {
+  private _postActiveFile(editor: vscode.TextEditor | undefined = this._activeEditor()): void {
     if (!this._view) return;
     const doc = editor?.document;
     const text = doc ? doc.getText() : '';
@@ -446,7 +546,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       reply({ ok: false, error: `Unknown analysis operation "${String(op)}".`, code: 'VALIDATION_ERROR' });
       return;
     }
-    const doc = vscode.window.activeTextEditor?.document;
+    const doc = this._activeEditor()?.document;
     if (!doc || doc.uri.toString() !== data.uri) {
       reply({ ok: false, error: 'The active file changed. Run the analysis again.', code: 'FILE_CHANGED' });
       return;
@@ -553,6 +653,47 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       lessonProgress: lessonProgress.status === 'fulfilled' ? lessonProgress.value : [],
       lessonProgressDomain: learnDomainId ?? null,
     });
+    if (apiKeys.status === 'fulfilled') this._refreshKeyModelStatus(apiKeys.value).catch(() => { });
+  }
+
+  /**
+   * V2-F7: for each saved key, is its stored model still offered by Google? Posts `apiKeyModelStatus`
+   * (the webview shows a warning with a replacement dropdown). Cached here for 10 minutes; the backend
+   * caches models.list for an hour.
+   */
+  private async _refreshKeyModelStatus(keys: { id: unknown }[]): Promise<void> {
+    const ids = keys.map(k => String(k.id)).join(',');
+    const cached = this._keyModelStatus;
+    if (!cached || cached.ids !== ids || Date.now() - cached.at > 10 * 60 * 1000) {
+      const statuses: Record<string, unknown> = {};
+      await Promise.all(keys.map(async k => {
+        const res = await this._agentApi.modelsForSavedKey(String(k.id));
+        if (res.ok) statuses[String(k.id)] = { storedModelAvailable: res.data.storedModelAvailable !== false, models: res.data.models, source: res.data.source };
+      }));
+      this._keyModelStatus = { at: Date.now(), ids, statuses };
+    }
+    this._view?.webview.postMessage({ type: 'apiKeyModelStatus', statuses: this._keyModelStatus!.statuses });
+  }
+
+  /** Settings add-key form: the pasted key's models (`apiKeyModelsResult`). The key is never logged. */
+  private async _checkKeyModels(data: any): Promise<void> {
+    const requestId = Number(data?.requestId);
+    const key = typeof data?.key === 'string' ? data.key.trim() : '';
+    const res = await this._agentApi.modelsForNewKey(key);
+    if (res.ok) {
+      this._view?.webview.postMessage({ type: 'apiKeyModelsResult', requestId, ok: true, models: res.data.models, source: res.data.source, reason: res.data.reason });
+    } else {
+      const error = res.code === 'INVALID_API_KEY' ? 'Google rejected this key. Check it in Google AI Studio; it was not saved.' : res.error;
+      this._view?.webview.postMessage({ type: 'apiKeyModelsResult', requestId, ok: false, error, code: res.code });
+    }
+  }
+
+  /** A saved key's retired model → the one picked in the dropdown (PATCH /api/api-keys/:id). */
+  private async _updateKeyModel(data: any): Promise<void> {
+    const res = await this._agentApi.updateKeyModel(String(data?.id ?? ''), String(data?.model ?? ''));
+    if (!res.ok) vscode.window.showErrorMessage(`Quantum Studio: the model could not be changed (${res.error}).`);
+    this._keyModelStatus = undefined;
+    await this._refreshBackendData();
   }
 
   private async handleOpenDetail(id: string, type: 'lesson' | 'gate', domainId?: string) {
@@ -673,7 +814,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     if (!this._view) return;
 
     try {
-      const editor = vscode.window.activeTextEditor;
+      const editor = this._activeEditor();
       const text = editor ? editor.document.getText() : '';
       const domain = this.detectDomain(text);
 
@@ -878,7 +1019,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div class="apikeys-header">
                     <div>
                         <div class="section-label">AI API Keys</div>
-                        <div class="apikeys-sub">Keys are stored securely (hashed)</div>
+                        <div class="apikeys-sub">Keys are stored encrypted (AES-256-GCM) on your backend</div>
                     </div>
                     <button id="btn-add-key" class="btn-primary" onclick="toggleAddKeyForm()">+ Add Key</button>
                 </div>
@@ -888,10 +1029,16 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                     <div class="add-key-title">New AI API Key</div>
                     <div class="provider-badge">💎 Google Gemini</div>
                     <input id="key-label" class="input" placeholder="Label (e.g. My GPT Key — optional)">
-                    <input id="key-secret" class="input" placeholder="Paste API key" type="password">
-                    <input type="text" id="key-model" class="input" placeholder="Model Name (Required, e.g. gemini-2.0-flash)" />
+                    <input id="key-secret" class="input" placeholder="Paste API key" type="password" autocomplete="off" aria-describedby="key-model-status">
+                    <!-- V2-F7: the model list comes from the key itself (api-keys.js); no free-text model field -->
+                    <div id="key-model-status" class="key-model-status" role="status" aria-live="polite" hidden></div>
+                    <div id="key-model-row" class="key-model-row" hidden>
+                        <label for="key-model-select" class="key-model-label">Model</label>
+                        <select id="key-model-select" class="select" disabled></select>
+                        <div class="key-model-hint">Free-tier limits are set by Google and can change; check AI Studio.</div>
+                    </div>
                     <div class="btn-row">
-                        <button class="btn-primary" onclick="submitAddKey()">Save</button>
+                        <button id="key-save" class="btn-primary" onclick="submitAddKey()" disabled>Save</button>
                         <button class="btn-secondary" onclick="toggleAddKeyForm()">Cancel</button>
                     </div>
                 </div>
@@ -1047,10 +1194,19 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
         <div id="chat-view" class="view" role="tabpanel" aria-labelledby="tab-chat">
             <div class="chat-header">
+                <!-- V2-F7: Ask is the single-turn chat; Agent edits the active file and verifies (agent-view.js) -->
+                <div id="chat-mode" class="segmented chat-mode" role="radiogroup" aria-label="Chat mode">
+                    <button type="button" id="chat-mode-ask" class="segment is-on" role="radio" aria-checked="true" data-mode="ask" title="Ask a question about Qiskit or your code">
+                        <i class="codicon codicon-comment" aria-hidden="true"></i><span>Ask</span>
+                    </button>
+                    <button type="button" id="chat-mode-agent" class="segment" role="radio" aria-checked="false" data-mode="agent" tabindex="-1" title="Give a goal: the agent edits the active file, checks it with the simulator, and shows a diff to accept or reject">
+                        <i class="codicon codicon-hubot" aria-hidden="true"></i><span>Agent</span>
+                    </button>
+                </div>
                 <div class="chat-header-row">
                     <span id="streak-counter" class="streak">🔥 0-day streak</span>
                     <div class="chat-toggles">
-                        <label class="adaptive-label" title="AI will only ask guiding questions">
+                        <label id="socratic-label" class="adaptive-label" title="AI will only ask guiding questions">
                             <input type="checkbox" id="socratic-toggle"> Socratic
                         </label>
                         <button onclick="toggleContextPreview()" class="mini-btn" id="context-chip">Context: ON</button>
@@ -1084,9 +1240,10 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 </div>
             </div>
 
+            <div id="agent-hint" class="agent-hint" role="status" aria-live="polite" hidden></div>
             <div class="chat-input-row">
-                <textarea id="chat-input" class="chat-textarea" placeholder="Ask about quantum gates..."></textarea>
-                <button onclick="sendChatMessage()" class="btn-primary chat-send">Send</button>
+                <textarea id="chat-input" class="chat-textarea" placeholder="Ask about quantum gates..." aria-label="Chat input"></textarea>
+                <button id="chat-send" onclick="sendChatMessage()" class="btn-primary chat-send">Send</button>
             </div>
         </div>
 
@@ -1281,50 +1438,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         }
 
         function handleBackendData(msg) {
-            // API Keys — update settings list and chat key selector
+            // API Keys: Settings list and the Chat key selector (api-keys.js, DOM nodes only).
             window.apiKeys = msg.apiKeys || [];
-            const kList = document.getElementById('api-keys-list');
-            if (msg.apiKeys && msg.apiKeys.length > 0) {
-                kList.innerHTML = msg.apiKeys.map((k, i) => {
-                    const date = k.created_at
-                        ? new Date(k.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-                        : '—';
-                    const usage = k.usage_count != null ? k.usage_count : 0;
-                    const isDefault = i === 0;
-                    return \`<div class="key-row\${isDefault ? ' is-default' : ''}">
-                        <div class="key-row-main">
-                            <div class="key-row-info">
-                                <div class="key-label">
-                                    \${k.label}
-                                    \${isDefault ? '<span class="key-default-tag">DEFAULT</span>' : ''}
-                                </div>
-                                <div class="key-meta">
-                                    \${k.provider}\${k.model ? ' · ' + k.model : ''}
-                                </div>
-                                <div class="key-stats">
-                                    <span>📅 Added: \${date}</span>
-                                    <span>⚡ Used: \${usage} time\${usage !== 1 ? 's' : ''}</span>
-                                </div>
-                            </div>
-                            <button onclick="deleteApiKey('\${k.id}')" title="Remove key" class="key-delete">✕</button>
-                        </div>
-                    </div>\`;
-                }).join('');
-
-                // Populate chat key selector dropdown
-                const sel = document.getElementById('chat-key-select');
-                if (sel) {
-                    const prevVal = sel.value;
-                    sel.innerHTML = '<option value="">⚙️ Default (most recent)</option>' +
-                        msg.apiKeys.map(k => \`<option value="\${k.id}">\${k.label}\${k.model ? ' · ' + k.model : ''}</option>\`).join('');
-                    if (prevVal) sel.value = prevVal; // preserve selection across refreshes
-                }
-            } else {
-                kList.innerHTML = '<div style="opacity:0.5;font-style:italic">No keys found.</div>';
-                const sel = document.getElementById('chat-key-select');
-                if (sel) sel.innerHTML = '<option value="">⚙️ Default (most recent)</option>';
-            }
-
+            if (window.apiKeysView) window.apiKeysView.renderKeys(window.apiKeys);
 
             // Practice Attempts
             const attCard = document.getElementById('attempts-card');
@@ -1370,33 +1486,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         }
 
         function toggleAddKeyForm() {
-            const form = document.getElementById('add-key-form');
-            const isOpen = form.style.display !== 'none';
-            if (isOpen) {
-                // Closing (Cancel) — clear all fields so next open starts fresh
-                document.getElementById('key-label').value = '';
-                document.getElementById('key-secret').value = '';
-                document.getElementById('key-model').value = '';
-            }
-            form.style.display = isOpen ? 'none' : 'block';
+            if (window.apiKeysView) window.apiKeysView.toggleForm();
         }
 
         function submitAddKey() {
-            const provider = 'Google Gemini';
-            const modelInput = document.getElementById('key-model').value.trim();
-            const model = modelInput || null;
-            const secretKey = document.getElementById('key-secret').value.trim();
-            const label = document.getElementById('key-label').value.trim();
-
-            if (!secretKey) { alert('Please paste your API key.'); return; }
-            if (!modelInput) { alert('Please enter a model name (e.g., gemini-2.0-flash).'); return; }
-
-            vscode.postMessage({ type: 'addApiKey', provider, secretKey, label: label || provider, model });
-            // Reset form
-            document.getElementById('key-secret').value = '';
-            document.getElementById('key-model').value = '';
-            document.getElementById('key-label').value = '';
-            toggleAddKeyForm();
+            if (window.apiKeysView) window.apiKeysView.submit();
         }
 
         function deleteApiKey(id) {
@@ -1550,6 +1644,15 @@ function showDetail(msg) {
             const text = input.value.trim();
             if (!text) return;
 
+            // Agent mode (V2-F7): the text is a goal for the active file (agent-view.js).
+            if (window.agentView && window.agentView.isAgentMode()) {
+                if (window.agentView.submit(text)) {
+                    input.value = '';
+                    input.style.height = 'auto';
+                }
+                return;
+            }
+
             const isSocratic = document.getElementById('socratic-toggle').checked;
             const keySelEl = document.getElementById('chat-key-select');
             const apiKeyId = keySelEl ? (keySelEl.value || undefined) : undefined;
@@ -1641,7 +1744,7 @@ function showDetail(msg) {
             if (msg.switchedToKey) {
                 const notice = document.createElement('div');
                 notice.className = 'chat-notice';
-                notice.innerHTML = '⚡ Auto-switched to key: <b>' + msg.switchedToKey + '</b> (previous key hit rate limit)';
+                notice.textContent = '⚡ Auto-switched to key: ' + msg.switchedToKey + ' (previous key hit rate limit)';
     const container = document.getElementById('chat-messages');
     container.appendChild(notice);
     container.scrollTop = container.scrollHeight;
@@ -1699,11 +1802,15 @@ window.addEventListener('DOMContentLoaded', () => vscode.postMessage({ type: 're
   <script src="${mediaJs('analyze.js')}"></script>
   <script src="${mediaJs('inspector-model.js')}"></script>
   <script src="${mediaJs('inspector.js')}"></script>
+  <script src="${mediaJs('api-keys.js')}"></script>
+  <script src="${mediaJs('agent-model.js')}"></script>
+  <script src="${mediaJs('agent-view.js')}"></script>
   </body>
   </html>`;
   }
 
   public dispose(): void {
+    this._agent.dispose();
     this._inspector.dispose();
     this._diagnostics.dispose();
     this._lines.dispose();

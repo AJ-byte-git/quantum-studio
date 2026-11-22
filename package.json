@@ -116,6 +116,18 @@
         "title": "Open Settings",
         "category": "Quantum Studio",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "quantum-studio.agentAccept",
+        "title": "Accept Agent Proposal",
+        "category": "Quantum Studio",
+        "icon": "$(check)"
+      },
+      {
+        "command": "quantum-studio.agentReject",
+        "title": "Reject Agent Proposal",
+        "category": "Quantum Studio",
+        "icon": "$(close)"
       }
     ],
     "menus": {
@@ -124,6 +136,28 @@
           "command": "quantum-studio.openSettings",
           "when": "view == quantum-studio-sidebar",
           "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "quantum-studio.agentAccept",
+          "when": "resourceScheme == quantum-studio-agent && isInDiffEditor",
+          "group": "navigation@1"
+        },
+        {
+          "command": "quantum-studio.agentReject",
+          "when": "resourceScheme == quantum-studio-agent && isInDiffEditor",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "quantum-studio.agentAccept",
+          "when": "resourceScheme == quantum-studio-agent"
+        },
+        {
+          "command": "quantum-studio.agentReject",
+          "when": "resourceScheme == quantum-studio-agent"
         }
       ]
     }

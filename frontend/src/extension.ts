@@ -9,6 +9,7 @@ import { AuthService } from './services/AuthService';
 import { ProjectService } from './services/ProjectService';
 import { PythonPathResolver } from './services/PythonPathResolver';
 import { ASK_CHAT_COMMAND, DiagnosticsCodeActionProvider, buildChatQuestion } from './services/DiagnosticsController';
+import { AGENT_SCHEME, AGENT_ACCEPT_COMMAND, AGENT_REJECT_COMMAND } from './services/AgentController';
 
 let statusBarItem: vscode.StatusBarItem;
 let statusBarDebounce: NodeJS.Timeout | undefined;
@@ -65,6 +66,15 @@ export async function activate(context: vscode.ExtensionContext) {
 		})
 	);
 
+	// Chat Agent mode (V2-F7): the proposal's read-only diff sides, and Accept / Reject in the diff editor's title bar.
+	context.subscriptions.push(
+		vscode.workspace.registerTextDocumentContentProvider(AGENT_SCHEME, provider.agent),
+		vscode.commands.registerCommand(AGENT_ACCEPT_COMMAND, () => provider.agent.accept()),
+		vscode.commands.registerCommand(AGENT_REJECT_COMMAND, () => provider.agent.reject()),
+		// Any edit to the file a proposal was made from can make it Outdated, even when the diff editor has focus.
+		vscode.workspace.onDidChangeTextDocument(e => provider.agent.onDocumentChanged(e.document)),
+	);
+
 	// ── Status Bar ────────────────────────────────────────────────────────────
 	statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
 	statusBarItem.command = 'quantum-studio-sidebar.focus';
@@ -99,6 +109,8 @@ export async function activate(context: vscode.ExtensionContext) {
 
 	// ── Event Listeners (debounced via provider + status bar) ──
 	vscode.window.onDidChangeActiveTextEditor(editor => {
+		// The agent's diff editor is not a file the user works on: Monitor, Canvas and Analyze keep theirs.
+		if (editor?.document.uri.scheme === AGENT_SCHEME) return;
 		updateStatusBar();
 		provider.updateDetection();
 		provider.onActiveEditorChanged(editor);
