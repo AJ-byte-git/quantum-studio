@@ -1,5 +1,5 @@
 'use strict';
-/** AuthService: tokens kept + backend down at start-up is "backend unavailable", not signed out (V2-AUTH). */
+/** AuthService: tokens kept + backend down at start-up is "backend unavailable", not signed out. */
 const assert = require('assert');
 const path = require('path');
 const { install } = require('./vscode-stub');

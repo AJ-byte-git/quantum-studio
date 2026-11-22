@@ -33,7 +33,7 @@ export class ErrorLogger {
     }
 
     /**
-     * Logs a failure and tells the user (V2-T, spec T2): an error notification with what went wrong (the backend's
+     * Logs a failure and tells the user: an error notification with what went wrong (the backend's
      * error text and code when there is one) and a button to the output channel. For failures that have no inline
      * place to show them; callers with one (a card, a form) render it there instead.
      */

@@ -35,7 +35,7 @@ export interface InspectRunRequest {
     circuit: unknown;
     /** Refresh: re-extract the document first, then inspect, never from the cache. */
     refresh?: unknown;
-    /** V2-F4: `{ parameter name: number }` from the parameter strip; sent to the backend as is (after checks). */
+    /** `{ parameter name: number }` from the parameter strip; sent to the backend as is (after checks). */
     parameterValues?: unknown;
 }
 
@@ -60,19 +60,19 @@ interface CachedInspection {
 const MAX_CACHED_FILES = 4;
 
 /**
- * The State Inspector on the extension side (V2 spec §4, "F1"):
+ * The State Inspector on the extension side:
  *
  * - `inspectRun`: runs `/inspect` on the text of the extraction Canvas shows
  *   (so the drawing and the steps always match) and posts the result together
  *   with that circuit (`snapshot`). While the document differs from that
  *   extraction it answers `STALE` without a request; with `refresh` it forces
  *   a new extraction first. The last result per file is reused while it still
- *   matches: same circuit, text and, since V2-F4, the same parameter values
- *   (V1 spec §14.1: nothing is re-run that need not be).
+ *   matches: same circuit, text and the same parameter values
+ *   (nothing is re-run that need not be).
  * - `inspectStale`: posted when the document stops (or starts again) matching
  *   the inspected text; Canvas then shows "Paused, code changed".
  * - The current step's line (`inspectStep`) is a whole-line editor decoration
- *   (decision D1): never a cursor move or selection. It is shown only while
+ *   never a cursor move or selection. It is shown only while
  *   the document is exactly the inspected text, and cleared when the webview
  *   sends null (leaving Step mode, switching circuits), the active file
  *   changes, the document goes stale, the webview is hidden or reloaded, or
@@ -187,7 +187,7 @@ export class InspectorController implements vscode.Disposable {
         this.requests.get(String(requestId ?? ''))?.abort();
     }
 
-    // ── Current-step decoration (D1) ─────────────────────────────────────────
+    // ── Current-step decoration ─────────────────────────────────────────
 
     /** Handles `inspectStep`: mark `line` (1-based) of `uri`, or clear with null. */
     showStep(uri: unknown, line: unknown): void {

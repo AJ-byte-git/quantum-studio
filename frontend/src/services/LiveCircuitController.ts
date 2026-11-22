@@ -1,12 +1,12 @@
 import * as vscode from 'vscode';
 import { CircuitExtractorService, CircuitMetadata } from './CircuitExtractorService';
 
-/** Trailing debounce for edits (spec §4, step 1). */
+/** Trailing debounce for edits: the request goes out once typing pauses. */
 const DEBOUNCE_MS = 300;
 
 /**
- * Messages this controller posts to the webview (handoff §6.6). `version` is
- * the document version the request was made for (V2-F2).
+ * Messages this controller posts to the webview. `version` is
+ * the document version the request was made for.
  */
 export type ExtractMessage =
     | { type: 'extractStart'; requestId: number; uri: string; version: number }
@@ -29,7 +29,7 @@ export interface ExtractionFailure {
     text: string;
     error: string;
     code?: string;
-    /** Runtime error line (V2-F3); undefined for syntax errors and everything else. */
+    /** Runtime error line; undefined for syntax errors and everything else. */
     line?: number;
     /** Diagnostics rule id of the runtime error (e.g. `compose-width`), if the runner named one. */
     rule?: string;
@@ -43,22 +43,22 @@ interface InFlight {
 }
 
 /**
- * Live update pipeline for Monitor and Canvas (spec §4 "Live Update Pipeline"):
+ * Live update pipeline for Monitor and Canvas:
  * 300ms trailing debounce, skip-identical, latest-wins abort, user cancel.
  *
  * It also remembers, per file, which document version produced the
- * extraction Canvas shows, so that line mapping (V2 spec §5) is only applied
+ * extraction Canvas shows, so that line mapping is only applied
  * while that extraction still matches the document (`isCurrent`).
  */
 export class LiveCircuitController implements vscode.Disposable {
     private debounceTimer: NodeJS.Timeout | undefined;
     private requestSeq = 0;
     private inFlight: InFlight | undefined;
-    /** Last text *requested* per document URI (skip-identical, spec §4 step 2). */
+    /** Last text *requested* per document URI (identical text is skipped). */
     private readonly lastRequested = new Map<string, string>();
     /** Last successful extraction per document URI (what Canvas shows). */
     private readonly shown = new Map<string, ShownExtraction>();
-    /** Latest failure per document URI; cleared by the next success (V2-F3 runtime-error squiggle). */
+    /** Latest failure per document URI; cleared by the next success (the runtime-error squiggle). */
     private readonly failures = new Map<string, ExtractionFailure>();
     private readonly settledEmitter = new vscode.EventEmitter<string>();
     /** Fires with the URI whenever a request for that file starts or ends (any outcome). */
@@ -135,7 +135,7 @@ export class LiveCircuitController implements vscode.Disposable {
         });
     }
 
-    /** User Cancel (spec §4 step 5). Ignored unless `requestId` is the in-flight request. */
+    /** User Cancel. Ignored unless `requestId` is the in-flight request. */
     cancel(requestId: number): void {
         const cur = this.inFlight;
         if (!cur || cur.requestId !== requestId) return;
@@ -150,7 +150,7 @@ export class LiveCircuitController implements vscode.Disposable {
         return this.shown.get(uri);
     }
 
-    /** True while a request for `uri` is in flight (V2-F1: Step-mode Refresh waits for it). */
+    /** True while a request for `uri` is in flight (Step-mode Refresh waits for it). */
     isInFlight(uri: string): boolean {
         return this.inFlight?.uri === uri;
     }

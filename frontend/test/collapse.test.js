@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Collapsible Analyze cards (V2 spec §12 X-1, V2-T): the model (card-collapse.js), the headers in the real
+ * Collapsible Analyze cards: the model (card-collapse.js), the headers in the real
  * analyze.js running in the fake DOM (default states, aria, keyboard, persistence messages, the "result ready"
  * dot, the Observable not following the sliders while collapsed), and the extension's CardStateStorage.
  */

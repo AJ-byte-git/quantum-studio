@@ -55,7 +55,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		);
 	}
 
-	// Quick fix on Quantum Studio diagnostics (V2-F3): opens Chat with a pre-filled
+	// Quick fix on Quantum Studio diagnostics: opens Chat with a pre-filled
 	// question. Nothing is sent until the user presses Send.
 	context.subscriptions.push(
 		vscode.languages.registerCodeActionsProvider('python', new DiagnosticsCodeActionProvider(), DiagnosticsCodeActionProvider.metadata),
@@ -66,7 +66,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		})
 	);
 
-	// Chat Agent mode (V2-F7): the proposal's read-only diff sides, and Accept / Reject in the diff editor's title bar.
+	// Chat Agent mode: the proposal's read-only diff sides, and Accept / Reject in the diff editor's title bar.
 	context.subscriptions.push(
 		vscode.workspace.registerTextDocumentContentProvider(AGENT_SCHEME, provider.agent),
 		vscode.commands.registerCommand(AGENT_ACCEPT_COMMAND, () => provider.agent.accept()),
@@ -194,7 +194,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			}, 'Sign-out');
 		}),
 
-		// Title-bar gear + Command Palette "Quantum Studio: Open Settings" (spec §2.4)
+		// Title-bar gear + Command Palette "Quantum Studio: Open Settings"
 		vscode.commands.registerCommand('quantum-studio.openSettings', () => {
 			provider.showSettings();
 		}),
@@ -220,7 +220,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		authService.onAvailabilityChanged(() => provider.refreshAuthStatus())
 	);
 
-	// Settings (V2-T): quantumStudio.backendUrl and quantumStudio.timeouts.* apply without a reload. Requests read
+	// Settings: quantumStudio.backendUrl and quantumStudio.timeouts.* apply without a reload. Requests read
 	// them each time; a new backend URL keeps the stored tokens and checks the sign-in again (the UI follows
 	// through onAuthChanged). Either change re-runs the timeout layering check.
 	context.subscriptions.push(

@@ -1,5 +1,5 @@
 'use strict';
-/** InspectorController (V2-F1): /inspect requests, the cache, Refresh, staleness and the step decoration. */
+/** InspectorController: /inspect requests, the cache, Refresh, staleness and the step decoration. */
 const assert = require('assert');
 const path = require('path');
 const { install, makeDoc, makeEditor } = require('./vscode-stub');
@@ -163,7 +163,7 @@ test('staleness: an edit posts inspectStale once; undoing it posts stale false',
     assert.deepStrictEqual(t.posted.filter(m => m.type === 'inspectStale').map(m => m.stale), [true, false]);
 });
 
-test('decoration (D1): the step line is marked as a whole line; no selection change; revealed only if outside the viewport', async () => {
+test('decoration: the step line is marked as a whole line; no selection change; revealed only if outside the viewport', async () => {
     const t = setup();
     await t.controller.run({ requestId: 'r1', uri: URI, circuit: 'qc' });
     const before = JSON.stringify(t.editor.selection);
@@ -211,7 +211,7 @@ test('decoration: never before an inspection of that text; cleared on webview re
     assert.strictEqual(t.decoration.disposed, true);
 });
 
-test('parameter values (V2-F4): sent to /inspect after checks; the cache is keyed by them, so a slider move is never answered with another point', async () => {
+test('parameter values: sent to /inspect after checks; the cache is keyed by them, so a slider move is never answered with another point', async () => {
     const t = setup();
     await t.controller.run({ requestId: 'a', uri: URI, circuit: 'qc', parameterValues: { 'θ': 0.5, bad: NaN, text: 'x', big: Infinity } });
     assert.deepStrictEqual(JSON.parse(JSON.stringify(t.extractor.calls[0].payload.parameterValues)), { 'θ': 0.5 }, 'only finite numbers go to the backend');

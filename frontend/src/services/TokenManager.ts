@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 /**
- * TokenManager — the single owner of the sign-in tokens (V2-AUTH).
+ * TokenManager — the single owner of the sign-in tokens.
  *
  * - Tokens live in SecretStorage only; they are never sent to the webview or logged.
  * - `getAccessToken()` refreshes a token that expires within 60 s. Concurrent callers
@@ -16,7 +16,7 @@ import * as vscode from 'vscode';
  */
 
 const STORAGE_KEY = 'quantum-studio.tokens';
-/** Pre-V2-AUTH: a bare access token string, no refresh token. Read for the upgrade path only. */
+/** Legacy format: a bare access token string, no refresh token. Read for the upgrade path only. */
 const LEGACY_KEY = 'quantum-studio.access_token';
 
 /** Refresh when the access token has less than this left. */
@@ -52,7 +52,7 @@ export class BackendUnavailableError extends Error {
 /** What is kept in SecretStorage (as one JSON string). */
 interface StoredTokens {
     accessToken: string;
-    /** null for a pre-V2-AUTH access-token-only secret. */
+    /** null for a legacy access-token-only secret (stored before refresh support). */
     refreshToken: string | null;
     /** Epoch ms when the access token expires. */
     accessExpiresAt: number;
@@ -75,7 +75,7 @@ export interface SecretsLike {
 
 export interface TokenManagerOptions {
     secrets: SecretsLike;
-    /** e.g. `http://localhost:3000`, or a function read on every request (V2-T: the `quantumStudio.backendUrl` setting). */
+    /** e.g. `http://localhost:3000`, or a function read on every request (the `quantumStudio.backendUrl` setting). */
     backendUrl: string | (() => string);
     /** Called at most once per sign-in when the session really expired. */
     onSessionExpired: () => void;
@@ -167,7 +167,7 @@ export class TokenManager {
      * Ends the session: tells the backend to end the Keycloak session (best effort),
      * then clears the tokens whatever happened. No event, no notification: the caller
      * knows. Resolves `true` when the backend confirmed, `false` when it could not be
-     * reached or refused (the caller tells the user, V2-T), `null` with no session.
+     * reached or refused (the caller tells the user), `null` with no session.
      */
     public async signOut(): Promise<boolean | null> {
         await this._ready;
@@ -205,7 +205,7 @@ export class TokenManager {
         if (left > REFRESH_MARGIN_MS) return tokens.accessToken;
 
         if (!tokens.refreshToken) {
-            // Pre-V2-AUTH secret: nothing to refresh with. Usable until it really expires.
+            // Legacy secret (stored before refresh support): nothing to refresh with. Usable until it really expires.
             if (left > 0) return tokens.accessToken;
             await this._expire();
             throw new NotAuthenticatedError();
@@ -386,7 +386,7 @@ export class TokenManager {
             } catch { /* corrupt: treat as signed out below */ }
             return null;
         }
-        // Upgrade path: an access-token-only secret from before V2-AUTH.
+        // Upgrade path: an access-token-only secret from before refresh support.
         const legacy = await Promise.resolve(this._opts.secrets.get(LEGACY_KEY)).catch(() => undefined);
         if (legacy) {
             return { accessToken: legacy, refreshToken: null, accessExpiresAt: jwtExpiryMs(legacy) ?? 0 };

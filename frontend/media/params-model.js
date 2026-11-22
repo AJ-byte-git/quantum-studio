@@ -1,6 +1,5 @@
 /* =========================================================================
-   params-model.js: the parameter store of the parameter strip
-   (V2 spec §7, "F4"; decisions F4-1, D1, D3).
+   params-model.js: the parameter store of the parameter strip.
 
    No DOM and no `vscode` here, so it runs under plain Node for the unit tests
    (frontend/test/parameters.test.js). param-strip.js creates the one store
@@ -18,10 +17,10 @@
                and the Observable value re-run. A new edit restarts the timer
                ("latest wins"); several edits give one commit.
    `onPersist(fn(uri, fileData | null))` follows each commit (and each pruning)
-   with what the extension keeps in `workspaceState` (D3): the file's whole
+   with what the extension keeps in `workspaceState`: the file's whole
    `{ [circuit]: { [parameter]: { value, min, max } } }`.
 
-   Pruning (D3): `syncFile(uri, circuits)` runs on every fresh extraction. A
+   Pruning: `syncFile(uri, circuits)` runs on every fresh extraction. A
    parameter that is no longer in a circuit that IS in the file is dropped from
    the store and from storage. A circuit that has vanished from the file keeps
    its values (users comment code out for a while); the extension caps what it
@@ -35,8 +34,8 @@
     const DEFAULT_VALUE = 0;
     const DEFAULT_MIN = -Math.PI;
     const DEFAULT_MAX = Math.PI;
-    const COMMIT_MS = 300;                 // spec §7 / D1
-    const COLLAPSED_COUNT = 6;             // spec §7: more than 6 parameters → "Show all (N)"
+    const COMMIT_MS = 300;                 // debounce for slider moves
+    const COLLAPSED_COUNT = 6;             // More than 6 parameters → "Show all (N)"
     const MAX_PARAMETERS = 1000;           // the runner's parameterValues cap
     const MAX_NAME_CHARS = 200;
 

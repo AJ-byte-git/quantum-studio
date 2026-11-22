@@ -17,7 +17,7 @@ const RECHECK_INTERVAL_MS = 15_000;
 
 /**
  * A non-2xx answer from the backend. The message is the backend's `error` text when the body is the JSON error
- * envelope (`{ error, code }`, V1 spec §12.2), else `HTTP <status>: <body>`; `code` is the envelope's code.
+ * envelope (`{ error, code }`), else `HTTP <status>: <body>`; `code` is the envelope's code.
  */
 export class HttpStatusError extends Error {
     public readonly code?: string;
@@ -42,7 +42,7 @@ export interface AuthUser {
 /**
  * AuthService — singleton that manages Keycloak authentication for the VS Code extension.
  *
- * Login flow (V2-AUTH):
+ * Login flow:
  *  1. Start a one-shot local server on 127.0.0.1:<random port>/callback/<random secret>.
  *  2. Open the browser at /api/auth/login?redirect=<that url>&nonce=<n>.
  *  3. After the Keycloak login the backend redirects the browser to the local server
@@ -90,7 +90,7 @@ export class AuthService {
         this._currentUser = null;
         const tokens = new TokenManager({
             secrets: context.secrets,
-            backendUrl, // the quantumStudio.backendUrl setting, read on every request (V2-T)
+            backendUrl, // the quantumStudio.backendUrl setting, read on every request
             onSessionExpired: () => this._notifySessionExpired(),
         });
         this._tokens = tokens;
@@ -183,7 +183,7 @@ export class AuthService {
         this._setUnavailable(false);
         this._onAuthChanged.fire(null);
         if (revoked === false) {
-            // V2-T (T2): the local sign-out always works; say so when the server-side session could not be ended.
+            // The local sign-out always works; say so when the server-side session could not be ended.
             vscode.window.showWarningMessage('Signed out of Quantum Studio on this computer. The backend could not be reached to end the session on the server; it ends by itself when it expires.');
         } else {
             vscode.window.showInformationMessage('Signed out of Quantum Studio.');
@@ -222,7 +222,7 @@ export class AuthService {
     }
 
     /**
-     * The `quantumStudio.backendUrl` setting changed (V2-T): the stored tokens are kept, and the sign-in is
+     * The `quantumStudio.backendUrl` setting changed: the stored tokens are kept, and the sign-in is
      * checked again against the new backend. The cached profile belonged to the old one, so it is dropped first:
      * an unreachable new backend shows "backend unavailable" (and is re-checked), not a stale "signed in".
      */

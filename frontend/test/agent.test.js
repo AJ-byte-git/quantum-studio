@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Chat Agent mode (V2-F7): the wording model (agent-model.js), the `Ask | Agent` toggle and run card running in
+ * Chat Agent mode: the wording model (agent-model.js), the `Ask | Agent` toggle and run card running in
  * the fake DOM (agent-view.js), the Settings model dropdown (api-keys.js), and the extension-side
  * AgentController under the vscode stub (polling, staleness, diff, Accept as exactly one edit).
  */

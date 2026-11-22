@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Parameters, Observable and Sweep (V2-F4): the observable parser, the parameter store and its
+ * Parameters, Observable and Sweep: the observable parser, the parameter store and its
  * persistence, the sweep chart, ParameterStorage, and the strip + Analyze cards + Step mode
  * running together in the fake DOM (media/*.js are the real scripts).
  */
@@ -232,7 +232,7 @@ test('persistence: unusable stored data is skipped (not numbers, min ≥ max); t
     ]);
 });
 
-test('pruning: a parameter that disappears from the code is dropped and storage is updated (D3)', () => {
+test('pruning: a parameter that disappears from the code is dropped and storage is updated', () => {
     const { store, events } = newStore();
     store.load({ [URI]: { qc: { a: { value: 1, min: -PI, max: PI }, gone: { value: 2, min: -PI, max: PI } } } });
     const dropped = store.syncFile(URI, [circuit('qc', 'a')]);
@@ -646,7 +646,7 @@ test('Analyze: a circuit without parameters sends no parameterValues', () => {
     assert.strictEqual('parameterValues' in env.run('simulate').params, false);
 });
 
-test('Analyze: after a run, moving a slider shows "Parameters changed. Run again"; nothing re-runs by itself (D1)', () => {
+test('Analyze: after a run, moving a slider shows "Parameters changed. Run again"; nothing re-runs by itself', () => {
     const env = loadWebview([qc('θ')]);
     env.$('an-shots').value = '1000';
     const notice = op => env.byClass(env.section(op), 'param-changed')[0];
@@ -986,7 +986,7 @@ test('Step mode: UNBOUND_PARAMETERS with a slider for every name is shown plainl
     assert.ok(old.byClass(old.$('inspector-panel'), 'inspector-error')[0].textContent.includes('assign_parameters'));
 });
 
-// ── Auto-updates only for the visible view (master decision, V2-F4) ─────────
+// ── Auto-updates only for the visible view ─────────
 
 /** Which tab shows: the tab bar's `window.quantumTabs`, plus the `tabChanged` event it fires. */
 function showTab(env, view) {

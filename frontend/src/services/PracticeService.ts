@@ -54,6 +54,6 @@ export class PracticeService {
             }),
         });
         if (res.status >= 200 && res.status < 300) return;
-        throw new HttpStatusError(res.status, await res.text());   // the caller shows it (V2-T)
+        throw new HttpStatusError(res.status, await res.text());   // the caller shows it
     }
 }

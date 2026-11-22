@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 
 /**
- * The extension's own settings (V2-T, spec T1): where the backend is and how long to wait for it.
+ * The extension's own settings: where the backend is and how long to wait for it.
  *
  * - `quantumStudio.backendUrl` (default `http://localhost:3000`): `http(s)://host[:port]` only (no path, query,
  *   fragment or credentials); a trailing slash is trimmed. An invalid value falls back to the default, and the
@@ -12,7 +12,7 @@ import * as vscode from 'vscode';
  * request without a reload. `onDidChange` lets the owners of longer-lived state react (AuthService re-checks the
  * sign-in against the new URL, keeping the stored tokens).
  *
- * Layering rule (V2 spec §11): runner timeout < API timeout < extension timeout. `checkLayering()` reads the
+ * Layering rule: runner timeout < API timeout < extension timeout. `checkLayering()` reads the
  * API's effective timeouts from its unauthenticated `GET /health` and warns once when ours are not longer.
  */
 

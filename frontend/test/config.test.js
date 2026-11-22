@@ -1,8 +1,8 @@
 'use strict';
 /**
- * V2-T: the extension settings (quantumStudio.backendUrl, quantumStudio.timeouts.*), the timeout layering warning,
+ * The extension settings (quantumStudio.backendUrl, quantumStudio.timeouts.*), the timeout layering warning,
  * every request following the URL setting without a reload (TokenManager, AuthService login/exchange, the circuit
- * endpoints), and the error texts shown to the user (T2: HttpStatusError, describeError, sign-out warning).
+ * endpoints), and the error texts shown to the user (HttpStatusError, describeError, sign-out warning).
  */
 const assert = require('assert');
 const path = require('path');
@@ -40,7 +40,7 @@ test('config: backendUrl accepts http(s)://host[:port], trims slashes, rejects p
     }
 });
 
-test('config: defaults equal the values before V2-T; invalid timeouts fall back', () => {
+test('config: defaults equal the values used before these settings existed; invalid timeouts fall back', () => {
     clearSettings();
     assert.strictEqual(C.backendUrl(), 'http://localhost:3000');
     assert.strictEqual(C.extractTimeoutMs(), 10_000);
@@ -158,7 +158,7 @@ test('layering: checkLayering reads <backendUrl>/health and warns once per combi
     clearSettings();
 });
 
-// ── T2: what the user is told ──────────────────────────────────────────────
+// ── What the user is told ──────────────────────────────────────────────────
 
 test('errors: HttpStatusError takes the backend envelope\'s error and code; plain bodies keep the HTTP shape', () => {
     const e = new HttpStatusError(400, JSON.stringify({ success: false, error: 'Label is too long.', code: 'VALIDATION_ERROR' }));

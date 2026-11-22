@@ -1,5 +1,5 @@
 /* =========================================================================
-   observable-parser.js: client-side check of an observable (V2 spec §7, "F4").
+   observable-parser.js: client-side check of an observable.
 
    No DOM here, so it runs under plain Node for the unit tests
    (frontend/test/parameters.test.js). It mirrors the rules and messages of

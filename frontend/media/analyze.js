@@ -1,28 +1,28 @@
 /* =========================================================================
-   analyze.js: the Analyze tab (spec §5, handoff §9).
+   analyze.js: the Analyze tab.
 
-   Six independent cards (Simulation, Statevector, Noise, Optimize and, since
-   V2-F4, Observable with its sweep and, since V2-F6, Compare) render into #analyze-content. They work
+   Six independent cards (Simulation, Statevector, Noise, Optimize, Observable
+   with its sweep, and Compare) render into #analyze-content. They work
    on the shared circuit selection owned by circuit-views.js
    (window.circuitStore) and talk to the extension host with analyzeRun /
    analyzeCancel, receiving analyzeResult / analyzeCancelled.
 
-   Parameters (V2 spec §7, "F4"): the parameter strip (param-strip.js) sits at
+   Parameters: the parameter strip (param-strip.js) sits at
    the top. Every request carries the current `parameterValues`. After a run a
    card remembers the values it used; when the strip differs it shows
-   "Parameters changed. Run again" and does NOT re-run by itself (decision D1).
+   "Parameters changed. Run again" and does NOT re-run by itself.
    The one exception is the Observable value: once computed for a circuit it
    follows the sliders, 300 ms after the last change (latest wins). A sweep
    never re-runs by itself; its chart marks the slider's current value.
 
-   Compare (V2 spec §9, "F6"): two dropdowns pick two circuits of the file; Check
+   Compare: two dropdowns pick two circuits of the file; Check
    asks /equivalence whether they do the same thing. Both circuits are bound from
    the stored values of both (the selected circuit's strip wins for a shared
    name). Changing a dropdown clears the result; a slider move shows the usual
    "Parameters changed. Run again" (never a re-run: it is a heavy op).
    Optimize shows the runner's `selfCheck` under its table.
 
-   Target (V2 spec §8, "F5"): a `Target` dropdown at the very top: Ideal simulator (default) or one of
+   Target: a `Target` dropdown at the very top: Ideal simulator (default) or one of
    the fake IBM devices (target-model.js, window.targetStore; the extension remembers the choice per
    workspace). It applies to Simulation (the device histogram next to the ideal one), Noise (its "Device
    noise" model) and Optimize (real routing: SWAPs, native gates, layout, the map). Each device result opens
@@ -30,7 +30,7 @@
    expander. Statevector, Observable (and its sweep) and Compare stay ideal and say so. A result computed for
    another target shows "Target changed. Run again" (never a re-run by itself).
 
-   Collapsible cards (V2 spec §12 X-1, V2-T): each card's title is a button
+   Collapsible cards: each card's title is a button
    (chevron, aria-expanded) that shows or hides the rest of the card.
    Simulation starts expanded, the others collapsed; the choice is remembered
    per card (card-collapse.js; the extension stores it: analyzeCardsState /
@@ -53,18 +53,18 @@
     const root = document.getElementById('analyze-content');
     if (!root || !store) return;
 
-    const CANCEL_AFTER_MS = 2000;      // spec §5 "Running and Cancel"
+    const CANCEL_AFTER_MS = 2000;      // a Cancel button appears after a run takes this long
     const MIN_SHOTS = 1;
-    const MAX_SHOTS = 100000;          // spec §5 "Control Values"
+    const MAX_SHOTS = 100000;          // upper bound of the Shots field
     const NOISE_SHOTS = 1000;          // fixed and not shown
-    const SHOW_ALL_MAX_STATES = 16;    // spec §5 "Result Rendering"
+    const SHOW_ALL_MAX_STATES = 16;    // up to this many states are listed without a "Show all" button
     const TOP_OUTCOMES = 32;
     const SV_MIN_PROBABILITY = 1e-6;
     const RUNNER_HINT = 'docker compose --profile qiskit up -d qiskit-runner';
     const MINUS = '−';
     const BASIS_ORDER = ['rz', 'sx', 'x', 'cx'];
     const GATE_RANK = ['rz', 'sx', 'x', 'cx', 'ecr', 'cz', 'id'];   // how a basis is listed: the one-qubit gates, then the chip's two-qubit gate
-    const DEFAULT_SWEEP_POINTS = 25;   // V2 spec §7
+    const DEFAULT_SWEEP_POINTS = 25;
     const MAX_SWEEP_POINTS = 50;
     const VALIDATE_AFTER_MS = 300;     // live check of the observable text while typing
     const PARAMS_CHANGED = 'Parameters changed. Run again';
@@ -78,7 +78,7 @@
     const DeviceMap = window.DeviceMap;
     const TARGET_CHANGED = 'Target changed. Run again';
     const Collapse = window.CardCollapse;
-    const collapse = Collapse ? Collapse.create() : null;   // V2-T X-1: which cards are expanded
+    const collapse = Collapse ? Collapse.create() : null;   // Which cards are expanded
 
     const NOISE_MODELS = [
         ['depolarizing', 'Depolarizing'],
@@ -86,7 +86,7 @@
         ['phase_flip', 'Phase Flip'],
         ['thermal_relaxation', 'Thermal Relaxation'],
         ['readout', 'Readout Error'],
-        ['device', 'Device noise'],   // V2-F5: the chip's measured errors; offered while a device is the target
+        ['device', 'Device noise'],   // The chip's measured errors; offered while a device is the target
     ];
 
     const CARDS = [
@@ -260,7 +260,7 @@
         return ctl;
     }
 
-    const cardUi = {};   // op → { section, toggle, chevron, dot, body } (X-1)
+    const cardUi = {};   // op → { section, toggle, chevron, dot, body }
 
     CARDS.forEach(card => {
         const ctl = makeController(card);
@@ -272,7 +272,7 @@
             parts.unshift(idealNote);   // right under the title
         }
         if (card.op === 'observable') parts.push(buildSweepBlock());
-        // X-1: the title is the toggle (a real button: Enter / Space, focus ring); the rest is its region.
+        // The title is the toggle (a real button: Enter / Space, focus ring); the rest is its region.
         const headId = 'an-head-' + card.op;
         const bodyId = 'an-body-' + card.op;
         const chevron = icon('chevron-down', 'card-chevron');
@@ -320,7 +320,7 @@
     shotsInput.addEventListener('keydown', e => { if (e.key === 'Enter') run(controllers.simulate); });
     pSlider.addEventListener('input', () => { pValue.textContent = Number(pSlider.value).toFixed(3); });
 
-    // ── Target (V2 spec §8) ────────────────────────────────────────────────
+    // ── Target ────────────────────────────────────────────────
     const noiseSelect = document.getElementById('an-noise-model');
     const noiseHint = document.getElementById('an-noise-hint');
     const noisePRow = document.getElementById('an-noise-p-row');
@@ -440,7 +440,7 @@
     store.mountSelector(selectorSlot);
     if (window.ParamStrip) window.ParamStrip.mount(paramsSlot);
 
-    // ── Parameters (V2 spec §7) ────────────────────────────────────────────
+    // ── Parameters ────────────────────────────────────────────
     /** The strip's state for the selected circuit, or null when it has no parameters. */
     function selection() {
         return paramStore ? paramStore.selection() : null;
@@ -593,7 +593,7 @@
         ctl.pair = ctl.op === 'equivalence' ? { a: params.circuitA, b: params.circuitB } : null;
         const values = ctl.op === 'equivalence' ? pairValues(ctl.pair) : currentValues();
         if (values) params.parameterValues = values;
-        // The Target applies to Simulation, Optimize and Noise's Device model only (V2 spec §8).
+        // The Target applies to Simulation, Optimize and Noise's Device model only.
         const target = Target ? Target.requestTarget(ctl.op, currentTarget(), params.model) : undefined;
         if (target) params.target = target;
         ctl.runTarget = Target ? Target.targetKey(ctl.op, currentTarget(), params.model) : '';
@@ -641,7 +641,7 @@
         ctl.results.replaceChildren(el('div', { className: 'analyze-placeholder', text: ctl.card.placeholder }));
     }
 
-    /** Selection or file changed: drop in-flight work and clear every card (spec §5 "Locked Decisions"). */
+    /** Selection or file changed: drop in-flight work and clear every card. */
     function resetAll() {
         Object.values(controllers).forEach(ctl => {
             if (ctl.running && ctl.requestId) vscode.postMessage({ type: 'analyzeCancel', requestId: ctl.requestId });
@@ -699,7 +699,7 @@
         showPlaceholder(ctl);
     }
 
-    /** Run buttons need at least one extracted circuit for the active file (spec §5 "Circuit Context"). */
+    /** Run buttons need at least one extracted circuit for the active file. */
     function updateAvailability() {
         const has = store.hasCircuits();
         Object.values(controllers).forEach(ctl => {
@@ -736,11 +736,11 @@
         });
     }
 
-    // ── Messages from the extension (handoff §6.6) ─────────────────────────
+    // ── Messages from the extension ─────────────────────────
     window.addEventListener('message', event => {
         const msg = event.data;
         if (!msg || typeof msg.type !== 'string') return;
-        if (msg.type === 'analyzeCardsState') {   // X-1: the remembered open/closed cards
+        if (msg.type === 'analyzeCardsState') {   // The remembered open/closed cards
             if (collapse) collapse.load(msg.cards);
             return;
         }
@@ -748,7 +748,7 @@
         const ctl = controllers[msg.op];
         if (!ctl || !ctl.running || ctl.requestId !== msg.requestId) return; // stale or reset
         finish(ctl);
-        // X-1: a result (or error) for a collapsed card marks its header; a cancel does not.
+        // A result (or error) for a collapsed card marks its header; a cancel does not.
         if (msg.type === 'analyzeResult' && collapse) collapse.resultArrived(cardOf(ctl.op));
         if (msg.type === 'analyzeCancelled') {
             ctl.usedKey = null;
@@ -801,7 +801,7 @@
             const sel = selection();
             if (!ctl.computed || !sel || sel.disabled || ctl.computed !== sel.uri + '\n' + sel.circuit) return;
             if (!paramStore.isVisible('analyze')) return;
-            if (collapse && !collapse.isExpanded('observable')) return;   // X-1: catches up when opened
+            if (collapse && !collapse.isExpanded('observable')) return;   // Catches up when opened
             if (ctl.usedKey === keyFor(ctl) || (ctl.running && ctl.runKey === keyFor(ctl))) return;   // already for these values
             run(ctl, { auto: true, params: ctl.computedParams });
         };
@@ -811,7 +811,7 @@
     }
 
     function renderError(ctl, error, code) {
-        // RUNNER_BUSY is transient (V2 spec §2.5): every runner slot was taken.
+        // RUNNER_BUSY is transient: every runner slot was taken.
         const text = code === 'RUNNER_BUSY' ? 'Runner busy, try again.' : (error || 'Analysis failed.');
         const box = el('div', { className: 'analyze-error' }, [
             icon('warning'),
@@ -920,7 +920,7 @@
         ctl.chart.setMarker(sel.values[ctl.sweptName]);
     }
 
-    // ── Shared formatting helpers (handoff §9) ─────────────────────────────
+    // ── Shared formatting helpers ─────────────────────────────
     function bitWidth(key) {
         return String(key).replace(/ /g, '').length;
     }
@@ -937,7 +937,7 @@
     }
 
     /**
-     * Applies the outcome-limiting rule of spec §5. `counts` ranks the rows;
+     * Limits how many outcomes are listed. `counts` ranks the rows;
      * `secondary` (optional) breaks ties before the bitstring does.
      * Returns `{ keys, more }`.
      */
@@ -1031,14 +1031,14 @@
         return list.sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
     }
 
-    /** The self-check line under the Optimize table (V2 spec §9): behaviour preserved / changed / skipped. */
+    /** The self-check line under the Optimize table: behaviour preserved / changed / skipped. */
     function selfCheckNode(selfCheck) {
         const line = Compare ? Compare.selfCheckLine(selfCheck) : null;
         if (!line) return null;
         return el('div', { className: 'selfcheck-line is-' + line.kind, attrs: { role: 'status' } }, [icon(line.icon), el('span', { text: line.text })]);
     }
 
-    // ── Device results (V2 spec §8): explain first, details on demand ──────
+    // ── Device results: explain first, details on demand ──────
     /** "Learn: NISQ devices · Noise & decoherence": opens the lessons hardware/nisq.md and hardware/noise.md. */
     function learnLinks() {
         const row = el('div', { className: 'analyze-caption device-links' }, [el('span', { text: 'Learn: ' })]);
@@ -1101,7 +1101,7 @@
         return names.length ? 'Gates on the chip: ' + names.map(k => k + ' ' + ops[k]).join(' · ') : null;
     }
 
-    // ── Renderers (spec §5 "Result Rendering") ─────────────────────────────
+    // ── Renderers ─────────────────────────────
     const RENDERERS = {
         simulate(target, r) {
             const counts = r.counts || {};

@@ -1,6 +1,5 @@
 /* =========================================================================
-   bloch-view.js: the 3D Bloch spheres of Canvas Step mode (V2 spec §4,
-   research §3.2, whose scope table is binding).
+   bloch-view.js: the 3D Bloch spheres of Canvas Step mode.
 
    An ES module, imported by inspector.js on the first entry to Step mode,
    together with Three.js (pinned in package.json, loaded from node_modules

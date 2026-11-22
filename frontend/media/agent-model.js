@@ -1,6 +1,5 @@
 /* =========================================================================
-   agent-model.js: wording and decisions of the Chat tab's Agent mode
-   (V2 spec §10, "F7").
+   agent-model.js: wording and decisions of the Chat tab's Agent mode.
 
    No DOM here, so it runs under plain Node for the unit tests
    (frontend/test/agent.test.js). agent-view.js turns these plain objects

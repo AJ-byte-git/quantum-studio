@@ -1,5 +1,5 @@
 /**
- * What the extension keeps for the parameter strip (V2 spec §7, decision D3):
+ * What the extension keeps for the parameter strip:
  * every slider value and edited range, per file URI + circuit + parameter
  * name, in the workspace's `workspaceState`, so it survives VS Code restarts.
  *

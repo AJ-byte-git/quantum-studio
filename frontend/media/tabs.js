@@ -1,6 +1,5 @@
 /* =========================================================================
    tabs.js: tab bar, compact mode, Settings panel, tab persistence.
-   Spec §2.2 (responsive tab bar), §2.4 (Settings panel).
    Uses window.vscode, created once by the inline script.
    ========================================================================= */
 
@@ -46,12 +45,12 @@
         const t = bar.querySelector('.tab.active');
         return t ? t.dataset.view : viewIds[0];
     }
-    // Which view is showing (param-strip.js: auto-updates only run for a visible view, V2 F4).
+    // Which view is showing (param-strip.js: auto-updates only run for a visible view).
     window.quantumTabs = { active: activeTabId };
 
     tabs.forEach(t => t.addEventListener('click', () => switchTab(t.dataset.view)));
 
-    // Left/Right (and Home/End) move between tabs (spec §2.2 accessibility).
+    // Left/Right (and Home/End) move between tabs (keyboard accessibility).
     bar.addEventListener('keydown', e => {
         const i = tabs.indexOf(document.activeElement);
         if (i < 0) return;
@@ -66,7 +65,7 @@
         tabs[next].focus();
     });
 
-    // ── Compact mode with overflow guard (spec §2.2) ───────────────────────
+    // ── Compact mode with overflow guard ───────────────────────
     // Icon-only at ≤300px, or above it when any label would be clipped.
     // ResizeObserver callbacks run before paint, so there is no flicker.
     function updateCompact() {
@@ -82,7 +81,7 @@
     // Label widths change once the UI / codicon fonts load, without a resize.
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(updateCompact);
 
-    // ── Settings panel (spec §2.4) ─────────────────────────────────────────
+    // ── Settings panel ─────────────────────────────────────────
     let returnFocus = null;
 
     function openSettings() {
