@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { startCallbackServer } from './LoginCallbackServer';
+import { backendUrl } from './ExtensionConfig';
 import {
     BackendUnavailableError,
     NotAuthenticatedError,
@@ -9,17 +10,24 @@ import {
 
 export { BackendUnavailableError, NotAuthenticatedError } from './TokenManager';
 
-const BACKEND_URL = 'http://localhost:3000';
 const LOGIN_TIMEOUT_MS = 120_000;
 const EXCHANGE_TIMEOUT_MS = 10_000;
 /** While tokens are kept but the backend can't be reached, look again this often. */
 const RECHECK_INTERVAL_MS = 15_000;
 
-/** A non-2xx answer from `authenticatedGet`; the message keeps the historical `HTTP <status>: <body>` shape. */
+/**
+ * A non-2xx answer from the backend. The message is the backend's `error` text when the body is the JSON error
+ * envelope (`{ error, code }`, V1 spec §12.2), else `HTTP <status>: <body>`; `code` is the envelope's code.
+ */
 export class HttpStatusError extends Error {
+    public readonly code?: string;
     constructor(public readonly status: number, body: string) {
-        super(`HTTP ${status}: ${body}`);
+        let envelope: any;
+        try { envelope = JSON.parse(body); } catch { envelope = undefined; }
+        const text = envelope && typeof envelope === 'object' ? (envelope.error || envelope.message) : undefined;
+        super(typeof text === 'string' && text ? text.slice(0, 500) : `HTTP ${status}: ${String(body).slice(0, 300)}`);
         this.name = 'HttpStatusError';
+        if (envelope && typeof envelope.code === 'string') this.code = envelope.code;
     }
 }
 
@@ -82,7 +90,7 @@ export class AuthService {
         this._currentUser = null;
         const tokens = new TokenManager({
             secrets: context.secrets,
-            backendUrl: BACKEND_URL,
+            backendUrl, // the quantumStudio.backendUrl setting, read on every request (V2-T)
             onSessionExpired: () => this._notifySessionExpired(),
         });
         this._tokens = tokens;
@@ -126,7 +134,7 @@ export class AuthService {
         const tokens = this._requireTokens();
         const callback = await startCallbackServer(LOGIN_TIMEOUT_MS);
 
-        const loginUrl = `${BACKEND_URL}/api/auth/login`
+        const loginUrl = `${backendUrl()}/api/auth/login`
             + `?redirect=${encodeURIComponent(callback.redirectUrl)}&nonce=${encodeURIComponent(callback.nonce)}`;
         // Opening is async and can fail; the timeout below still ends the attempt.
         void Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(loginUrl))).catch(() => { });
@@ -170,11 +178,16 @@ export class AuthService {
      * browser tab; errors ignored), then the tokens are cleared locally.
      */
     public async logout(): Promise<void> {
-        await this._tokens?.signOut();
+        const revoked = await this._tokens?.signOut();
         this._currentUser = null;
         this._setUnavailable(false);
         this._onAuthChanged.fire(null);
-        vscode.window.showInformationMessage('Signed out of Quantum Studio.');
+        if (revoked === false) {
+            // V2-T (T2): the local sign-out always works; say so when the server-side session could not be ended.
+            vscode.window.showWarningMessage('Signed out of Quantum Studio on this computer. The backend could not be reached to end the session on the server; it ends by itself when it expires.');
+        } else {
+            vscode.window.showInformationMessage('Signed out of Quantum Studio.');
+        }
     }
 
     /**
@@ -206,6 +219,18 @@ export class AuthService {
             this._setUnavailable(false);
             return null;
         }
+    }
+
+    /**
+     * The `quantumStudio.backendUrl` setting changed (V2-T): the stored tokens are kept, and the sign-in is
+     * checked again against the new backend. The cached profile belonged to the old one, so it is dropped first:
+     * an unreachable new backend shows "backend unavailable" (and is re-checked), not a stale "signed in".
+     */
+    public async recheckAfterBackendChange(): Promise<AuthUser | null> {
+        this._currentUser = null;
+        const user = await this.getStatus();
+        this._onAuthChanged.fire(user);
+        return user;
     }
 
     /** True while tokens are kept but the backend can't be reached to load the profile: show "backend unavailable", not the sign-in lock. */
@@ -291,7 +316,7 @@ export class AuthService {
     private async _exchange(code: string): Promise<TokenGrant> {
         let res: Response;
         try {
-            res = await fetch(`${BACKEND_URL}/api/auth/exchange`, {
+            res = await fetch(`${backendUrl()}/api/auth/exchange`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
                 body: JSON.stringify({ code }),

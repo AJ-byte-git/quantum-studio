@@ -75,8 +75,8 @@ export interface SecretsLike {
 
 export interface TokenManagerOptions {
     secrets: SecretsLike;
-    /** e.g. `http://localhost:3000` */
-    backendUrl: string;
+    /** e.g. `http://localhost:3000`, or a function read on every request (V2-T: the `quantumStudio.backendUrl` setting). */
+    backendUrl: string | (() => string);
     /** Called at most once per sign-in when the session really expired. */
     onSessionExpired: () => void;
     fetchImpl?: typeof fetch;
@@ -128,6 +128,12 @@ export class TokenManager {
         this._ready = this._reload(true).then(() => { }, () => { });
     }
 
+    /** The backend's base URL for this request (the setting can change while VS Code runs). */
+    private _base(): string {
+        const url = this._opts.backendUrl;
+        return typeof url === 'function' ? url() : url;
+    }
+
     public dispose(): void {
         this._subscription.dispose();
         this._changed.dispose();
@@ -158,25 +164,29 @@ export class TokenManager {
     }
 
     /**
-     * Ends the session: tells the backend to end the Keycloak session (best effort,
-     * errors ignored), then clears the tokens. No event, no notification: the caller
-     * knows.
+     * Ends the session: tells the backend to end the Keycloak session (best effort),
+     * then clears the tokens whatever happened. No event, no notification: the caller
+     * knows. Resolves `true` when the backend confirmed, `false` when it could not be
+     * reached or refused (the caller tells the user, V2-T), `null` with no session.
      */
-    public async signOut(): Promise<void> {
+    public async signOut(): Promise<boolean | null> {
         await this._ready;
         const refreshToken = this._tokens?.refreshToken;
+        let revoked: boolean | null = null;
         if (refreshToken) {
             try {
-                const res = await this._fetch(`${this._opts.backendUrl}/api/auth/logout`, {
+                const res = await this._fetch(`${this._base()}/api/auth/logout`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ refreshToken }),
                     signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS),
                 });
                 await res.body?.cancel().catch(() => { });
-            } catch { /* best effort */ }
+                revoked = res.ok;
+            } catch { revoked = false; }
         }
         await this._clear();
+        return revoked;
     }
 
     // ─── Tokens ───────────────────────────────────────────────────────────────
@@ -239,7 +249,7 @@ export class TokenManager {
     private _send(path: string, init: RequestInit, token: string): Promise<Response> {
         const headers = new Headers(init.headers);
         headers.set('Authorization', `Bearer ${token}`);
-        return this._fetch(`${this._opts.backendUrl}${path}`, { ...init, headers });
+        return this._fetch(`${this._base()}${path}`, { ...init, headers });
     }
 
     /**
@@ -283,7 +293,7 @@ export class TokenManager {
         const used = tokens.refreshToken;
         let res: Response;
         try {
-            res = await this._fetch(`${this._opts.backendUrl}/api/auth/refresh`, {
+            res = await this._fetch(`${this._base()}/api/auth/refresh`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
                 body: JSON.stringify({ refreshToken: used }),

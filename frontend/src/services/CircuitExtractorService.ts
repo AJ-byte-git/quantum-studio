@@ -1,4 +1,5 @@
 import { authFetch, BackendUnavailableError, NotAuthenticatedError } from './AuthService';
+import { analyzeTimeoutMs, backendUrl, extractTimeoutMs } from './ExtensionConfig';
 
 // ─── Public Interfaces ────────────────────────────────────────────────────────
 
@@ -201,10 +202,9 @@ export const CLIENT_ERROR_CODES = {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const BACKEND_URL = 'http://localhost:3000';
-/** Extension → backend timeouts (spec §12.8). */
-const EXTRACT_TIMEOUT_MS = 10_000;
-const ANALYZE_TIMEOUT_MS = 30_000;
+// Extension → backend timeouts (spec §12.8) and the backend URL are settings since V2-T (ExtensionConfig.ts):
+// quantumStudio.timeouts.extractMs (default 10 s), quantumStudio.timeouts.analyzeMs (default 30 s),
+// quantumStudio.backendUrl (default http://localhost:3000). Read per request, so a change applies at once.
 
 export type PostOutcome<T> =
     | { kind: 'ok'; data: T }
@@ -224,7 +224,7 @@ export class CircuitExtractorService {
 
     /** `POST /api/circuit/extract`: every QuantumCircuit in `code`, with metrics. */
     async extractCircuits(code: string, signal?: AbortSignal): Promise<ExtractionResult> {
-        const out = await this.postJson<ExtractionResult>('/api/circuit/extract', { code }, { signal, timeoutMs: EXTRACT_TIMEOUT_MS });
+        const out = await this.postJson<ExtractionResult>('/api/circuit/extract', { code }, { signal, timeoutMs: extractTimeoutMs() });
         if (out.kind === 'cancelled') {
             return { success: false, circuits: [], error: null, cancelled: true };
         }
@@ -247,7 +247,7 @@ export class CircuitExtractorService {
      * `payload` holds code, circuit and the op's params.
      */
     async analyze(op: CircuitOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> {
-        const out = await this.postJson<AnalyzeResult>(`/api/circuit/${op}`, payload, { signal, timeoutMs: ANALYZE_TIMEOUT_MS });
+        const out = await this.postJson<AnalyzeResult>(`/api/circuit/${op}`, payload, { signal, timeoutMs: analyzeTimeoutMs() });
         if (out.kind === 'cancelled') {
             return { success: false, cancelled: true };
         }
@@ -267,7 +267,7 @@ export class CircuitExtractorService {
 
     /** `GET /api/circuit/devices` (V2 spec §8): the curated fake IBM devices. The first call starts the runner's device lane (~2 s). */
     async devices(signal?: AbortSignal): Promise<DevicesResult> {
-        const out = await this.postJson<{ success?: boolean; devices?: unknown }>('/api/circuit/devices', undefined, { signal, timeoutMs: ANALYZE_TIMEOUT_MS, method: 'GET' });
+        const out = await this.postJson<{ success?: boolean; devices?: unknown }>('/api/circuit/devices', undefined, { signal, timeoutMs: analyzeTimeoutMs(), method: 'GET' });
         if (out.kind === 'cancelled') {
             return { success: false, cancelled: true };
         }
@@ -378,7 +378,7 @@ body: unknown,
         const cause = err?.cause?.code || err?.cause?.message || err?.message || 'unknown error';
         return {
             kind: 'error',
-            error: `Cannot reach the Quantum Studio backend at ${BACKEND_URL} (${cause}).`,
+            error: `Cannot reach the Quantum Studio backend at ${backendUrl()} (${cause}).`,
             code: CLIENT_ERROR_CODES.backendUnavailable,
         };
     }

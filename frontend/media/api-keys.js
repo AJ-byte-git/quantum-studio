@@ -11,8 +11,12 @@
    - Labels, model names and errors are user- or server-derived: DOM nodes and
      textContent only.
 
-   Messages: in `apiKeyModelsResult`, `apiKeyModelStatus`, `apiKeyAddResult`;
-   out `apiKeyModels`, `addApiKey`, `deleteApiKey`, `apiKeyUpdateModel`.
+   - V2-T: a failed load or removal shows its reason above the list
+     (`renderKeys(list, error)`, `apiKeyDeleteResult`).
+
+   Messages: in `apiKeyModelsResult`, `apiKeyModelStatus`, `apiKeyAddResult`,
+   `apiKeyDeleteResult`; out `apiKeyModels`, `addApiKey`, `deleteApiKey`,
+   `apiKeyUpdateModel`.
    ========================================================================= */
 
 (function () {
@@ -25,6 +29,8 @@
 
     let keys = [];
     let statuses = {};
+    let listError = null;   // V2-T: why the list could not be loaded, or a key could not be removed
+    const deleting = new Set();
     let checkTimer = null;
     let checkSeq = 0;
     let checkedKey = null;
@@ -54,15 +60,28 @@
 
     // ── saved keys ───────────────────────────────────────────────────────────
 
-    function renderKeys(list) {
+    /** `error` (V2-T): a load failure to show instead of "No keys found." (undefined keeps the current one). */
+    function renderKeys(list, error) {
         keys = Array.isArray(list) ? list : [];
+        if (error !== undefined) listError = error || null;
         const box = $('api-keys-list');
         if (box) {
             box.replaceChildren();
-            if (keys.length === 0) box.appendChild(el('div', 'empty-hint', 'No keys found.'));
+            if (listError) {
+                const note = el('div', 'key-list-error', '⚠ ' + listError);
+                note.setAttribute('role', 'alert');
+                box.appendChild(note);
+            }
+            if (keys.length === 0 && !listError) box.appendChild(el('div', 'empty-hint', 'No keys found.'));
             keys.forEach((k, i) => box.appendChild(keyRow(k, i === 0)));
         }
         renderChatSelect();
+    }
+
+    function onDeleteResult(msg) {
+        deleting.delete(String(msg.id));
+        listError = msg.ok ? null : (msg.error || 'The key could not be removed.');
+        renderKeys(keys);
     }
 
     function keyRow(k, isDefault) {
@@ -81,7 +100,12 @@
         del.setAttribute('type', 'button');
         del.title = 'Remove key';
         del.setAttribute('aria-label', 'Remove key ' + k.label);
-        del.addEventListener('click', () => vscode.postMessage({ type: 'deleteApiKey', id: k.id }));
+        del.disabled = deleting.has(String(k.id));
+        del.addEventListener('click', () => {
+            deleting.add(String(k.id));
+            del.disabled = true;
+            vscode.postMessage({ type: 'deleteApiKey', id: k.id });
+        });
         main.append(info, del);
         row.appendChild(main);
 
@@ -247,6 +271,7 @@
         if (msg.type === 'apiKeyModelsResult') onModelsResult(msg);
         else if (msg.type === 'apiKeyModelStatus') { statuses = msg.statuses || {}; renderKeys(keys); }
         else if (msg.type === 'apiKeyAddResult') onAddResult(msg);
+        else if (msg.type === 'apiKeyDeleteResult') onDeleteResult(msg);
     });
 
     window.apiKeysView = { renderKeys, toggleForm, submit, optionLabel };

@@ -11,7 +11,7 @@ This document describes the architecture of the QUANTUM STUDIO VS Code extension
 - State management
 - Error handling
 
-The behaviour of each tab is specified in the maintainers' UI design spec (`docs/planning/UI_DESIGN_SPEC.md`, the "spec"; the `docs/` folder is not part of this repository). This guide describes how it is built. For setup and prerequisites, see [README.md](README.md): the extension needs the Quantum Studio backend running locally (Docker with Compose v2, Node.js 20+), and it currently talks to `http://localhost:3000` (hardcoded).
+The behaviour of each tab is specified in the maintainers' UI design spec (`docs/planning/UI_DESIGN_SPEC.md`, the "spec"; the `docs/` folder is not part of this repository). This guide describes how it is built. For setup and prerequisites, see [README.md](README.md): the extension needs the Quantum Studio backend running locally (Docker with Compose v2, Node.js 20+), and it talks to the address in the `quantumStudio.backendUrl` setting (default `http://localhost:3000`; see "Settings and timeouts" below).
 
 **Document Version**: 2.3 (UI rebuild: 5-tab shell, live circuit pipeline, Analyze tab; V2: RUNNER_BUSY, gate ↔ line mapping, quantum diagnostics)
 **Last Updated**: 2026-11-09
@@ -131,7 +131,7 @@ runNow(doc)
     ├─ latest wins: abort the in-flight request (it posts nothing)
     └─ post extractStart { requestId, uri, version }     version = the document version requested
     ↓
-CircuitExtractorService.extractCircuits(code, signal)   10 s client timeout
+CircuitExtractorService.extractCircuits(code, signal)   quantumStudio.timeouts.extractMs (default 10 s)
     ↓
 POST /api/circuit/extract  →  backend  →  qiskit-runner (sandboxed subprocess)
     ↓
@@ -183,7 +183,7 @@ InspectorController.run
     ├─ document ≠ the extraction Canvas shows       → inspectResult { ok: false, code: STALE }   (no request)
     ├─ circuit not in that extraction               → inspectResult { ok: false, code: CIRCUIT_NOT_FOUND }
     ├─ same circuit + extraction + parameter values as the last result → the cached result (no request; refresh never uses it)
-    └─ CircuitExtractorService.analyze('inspect', { code: <the shown extraction's text>, circuit, parameterValues? })   30 s client timeout
+    └─ CircuitExtractorService.analyze('inspect', { code: <the shown extraction's text>, circuit, parameterValues? })   quantumStudio.timeouts.analyzeMs (default 30 s)
          ↓  POST /api/circuit/inspect
     post inspectResult { requestId, uri, circuit, ok: true, version, snapshot, result, elapsedMs, cached }
       or inspectResult { …, ok: false, error, code, parameters? }   or inspectCancelled { requestId, uri }
@@ -217,7 +217,7 @@ post analyzeRun { requestId: "<op>-<n>", op, uri, circuit, params }
     ↓
 provider._runAnalyze → reads the active document's current text
     ↓
-CircuitExtractorService.analyze(op, { code, circuit, ...params }, signal)   30 s client timeout
+CircuitExtractorService.analyze(op, { code, circuit, ...params }, signal)   quantumStudio.timeouts.analyzeMs (default 30 s)
     ↓
 POST /api/circuit/<op>
     ↓
@@ -332,7 +332,11 @@ Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`, `inspector.js
 | `agentState` | `{ mode: 'ask' \| 'agent', notice, run: null \| { id, goal, fileName, status: 'starting' \| queued \| running \| succeeded \| unverified \| failed \| cancelled, steps, usage, caps, explanation, reason, error, proposal: { label, attempt, editedLines } \| null, verification, outdated, outcome: null \| 'applied' \| 'rejected' } }`: the whole Agent state, after every change and on `ready` (V2 F7). The proposal text stays in the extension |
 | `apiKeyModelsResult` | `{ requestId, ok: true, models, source, reason? }` or `{ requestId, ok: false, error, code }`: the pasted key's models (V2 F7) |
 | `apiKeyModelStatus` | `{ statuses: { [keyId]: { storedModelAvailable, models, source } } }`: per saved key, whether its model still exists (V2 F7) |
-| `apiKeyAddResult` | `{ ok, error? }`: the outcome of `addApiKey` (V2 F7) |
+| `apiKeyAddResult` | `{ ok, error?, code? }`: the outcome of `addApiKey` (V2 F7; `code` since V2-T) |
+| `apiKeyDeleteResult` | `{ id, ok, error? }`: the outcome of `deleteApiKey`; an error shows above the key list (V2-T) |
+| `backendData.apiKeysError` | a string when the key list could not be loaded; shown above the list instead of "No keys found." (V2-T) |
+| `exerciseSaveFailed` | `{ exerciseId, error }`: the attempt was checked but not saved to the account; shown under its feedback (V2-T) |
+| `analyzeCardsState` | `{ cards: { [op]: boolean } }`: the remembered open (`true`) / closed Analyze cards, posted after `ready`; missing ops take the defaults (V2-T, X-1) |
 
 #### Webview → Extension (circuit pipeline)
 
@@ -356,6 +360,7 @@ Every webview module (`tabs.js`, `circuit-views.js`, `analyze.js`, `inspector.js
 | `agentCancel`, `agentShowDiff`, `agentAccept`, `agentReject`, `agentRerun` | `{}` (V2 F7) |
 | `apiKeyModels` | `{ requestId, key }`: list the models of a key being added (V2 F7; the key is never logged) |
 | `apiKeyUpdateModel` | `{ id, model }`: replace a saved key's model (V2 F7) |
+| `analyzeCardsSave` | `{ cards: { [op]: boolean } }`: a card was opened or closed; stored (validated) in `workspaceState` (V2-T, X-1) |
 
 The pre-existing messages (`update`, `detail`, `authStatus`, `authChecking`, `chatMessage`, `aiResponse`, login/logout, API keys, Learn and practice messages) are unchanged, except that `update` no longer carries `metrics`, `warnings` or `gateOperations`.
 
@@ -370,12 +375,12 @@ The pre-existing messages (`update`, `detail`, `authStatus`, `authChecking`, `ch
 
 ```typescript
 export class CircuitExtractorService {
-  extractCircuits(code: string, signal?: AbortSignal): Promise<ExtractionResult>   // 10 s timeout
+  extractCircuits(code: string, signal?: AbortSignal): Promise<ExtractionResult>   // timeouts.extractMs (default 10 s)
   analyze(op: AnalyzeOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> // 30 s
 }
 ```
 
-- Transport is a private `postJson()` over `authFetch()` (the shared authenticated fetch, see AuthService) to `http://localhost:3000`; it never builds an `Authorization` header itself.
+- Transport is a private `postJson()` over `authFetch()` (the shared authenticated fetch, see AuthService) to the `quantumStudio.backendUrl` address; it never builds an `Authorization` header itself.
 - Signals are combined with `AbortSignal.any([signal, AbortSignal.timeout(ms)])`. A caller abort returns `{ cancelled: true }`; a timeout returns `CLIENT_TIMEOUT`. `postJson()` never throws.
 - `CircuitMetadata` carries the spec §12.3 fields: `name, qasm, textDraw, num_qubits, num_gates, framework, depth, tCount, twoQubitGates, numClbits, unusedQubits, hasMeasurements, ops`, plus (V2, optional) `lines: ({ line, callLines } | null)[]` parallel to `qc.data` and `drawingMap: { index, spans: { row, colStart, colEnd }[] }[] | null` (rows/columns of `textDraw`, code points, end-exclusive; see `BACKEND_ARCHITECTURE.md`).
 
@@ -457,6 +462,18 @@ LiveCircuitController (shown extraction, latest failure) ──onDidSettle──
 
 **File**: `frontend/src/services/TargetStorage.ts`, used by the provider (message `targetSave`; `targetState` on `ready`). Keeps the Analyze Target in `workspaceState` (`quantumStudio.target.v1`) across VS Code restarts. `sanitizeTarget` keeps only `{ type: 'device', name }` with `name` matching `^[A-Za-z0-9_]{1,64}$`; anything else is the Ideal simulator, and the ideal target stores nothing. The provider applies it to every `analyzeRun` too. `CircuitExtractorService.devices()` is the `GET /api/circuit/devices` call (same auth and error handling as the analysis calls; the provider turns `NOT_AUTHENTICATED` into "sign in to choose a device.").
 
+### 2g. **CardStateStorage** (V2 spec §12 X-1)
+
+**File**: `frontend/src/services/CardStateStorage.ts`, used by the provider (message `analyzeCardsSave`; `analyzeCardsState` on `ready`). Keeps which Analyze cards are open in `workspaceState` (`quantumStudio.analyzeCards.v1`). `sanitizeCardStates` keeps booleans for the six card ops only; the defaults (Simulation open, the others closed) live in the webview (`media/card-collapse.js`).
+
+### 2h. **ExtensionConfig** and **UserErrors** (V2-T)
+
+**Files**: `frontend/src/services/ExtensionConfig.ts`, `frontend/src/services/UserErrors.ts`.
+
+- `ExtensionConfig` reads `quantumStudio.backendUrl` (`normalizeBackendUrl`: `http(s)://host[:port]`, trailing `/` trimmed; an invalid value → the default, reported once per value) and `quantumStudio.timeouts.extractMs` / `analyzeMs` (1000 ms … 180 s / 900 s; else the default). They are read on **every request**, so a change applies without a reload. `onDidChange` tells `extension.ts`, which calls `AuthService.recheckAfterBackendChange()` for a new URL (tokens kept; the cached profile dropped; an unreachable backend shows "backend unavailable") and re-runs `checkLayering()`.
+- `checkLayering()` reads the backend's unauthenticated `GET /health` (`timeouts: { extractMs, analyzeMs }`) at activation and after a settings change, and warns once per combination when ours are not longer (runner < backend < extension).
+- `describeError(err)` / `errorText(err)` turn any failure into what the user is told: the backend envelope's `error` and `code` (`HttpStatusError` parses it), "not signed in", "Cannot reach the Quantum Studio backend at <url> (ECONNREFUSED)", or a timeout. `ErrorLogger.report(context, err)` logs and shows it as a notification with **Show Details**; `ErrorLogger.wrap` uses it, so a wrapped failure is never silent.
+
 ### 3. **AuthService** and **TokenManager**
 
 **Files**: `frontend/src/services/AuthService.ts`, `TokenManager.ts`, `LoginCallbackServer.ts`
@@ -486,7 +503,7 @@ User clicks Sign in
 startCallbackServer(): a local server on 127.0.0.1:<random port>, path /callback/<random secret>
 (any other path or method → 404 and ignored; a `nonce` must match; gives up after 2 minutes)
     ↓
-Open  http://localhost:3000/api/auth/login?redirect=<that URL>&nonce=<n>
+Open  <backendUrl>/api/auth/login?redirect=<that URL>&nonce=<n>
     ↓
 Backend redirects to Keycloak (offline_access + PKCE); the user signs in
     ↓
@@ -654,7 +671,8 @@ state = {
 
 ### Analyze Tab (`analyze.js`)
 
-- Six independent cards (Simulation, Statevector, Noise, Optimize, Observable, Compare), always expanded, under the parameter strip (V2 F4, "Parameters, Observable and Sweep" above), each with a controller `{ running, requestId, slowTimer }`. Cards can run at the same time; a card runs one request at a time.
+- Six independent cards (Simulation, Statevector, Noise, Optimize, Observable, Compare), under the parameter strip (V2 F4, "Parameters, Observable and Sweep" above), each with a controller `{ running, requestId, slowTimer }`. Cards can run at the same time; a card runs one request at a time.
+- **Collapsible** (V2 spec §12 X-1, V2-T; supersedes the V1 "cards never collapse"): each card is `<section>` → `<h2><button class="card-toggle" aria-expanded aria-controls>` (chevron, title, a hidden "result ready" dot) + a `role="region"` body holding everything else. `media/card-collapse.js` is the state (no DOM): Simulation open, the others closed by default; `analyzeCardsState` restores, every toggle posts `analyzeCardsSave`. A closed body is `hidden`, so its run button cannot be used; a result or error that arrives for a closed card sets the dot (a cancel does not), and opening clears it. A closed Observable card does not follow the sliders and catches up when opened. The Target and the parameter strip are outside the cards and never fold.
 - Locked controls: shots 1000 (integer 1–100,000, validated client-side); noise model Depolarizing, p slider 0.000–0.200 step 0.001 shown to 3 decimals, noise shots fixed at 1000; optimization level radios 0–3, default 2.
 - Running: the button reads `Running…` with a spinning Codicon. A Cancel link appears after 2 s and posts `analyzeCancel`.
 - Run buttons are disabled, with a hint, until the active file has at least one extracted circuit.
@@ -699,10 +717,11 @@ state = {
 
 - **Services never throw** for network or HTTP failures. `postJson()` maps them to codes (see CircuitExtractorService above).
 - **Monitor / Canvas**: an error with a previous valid result shows the stale banner `⚠ Showing last valid state` and keeps the last metrics and drawing. Without a previous result it shows the error text, plus the runner hint for `RUNNER_UNAVAILABLE`.
-- **Analyze**: errors appear inside the card, never as popups.
+- **Analyze**: errors appear inside the card, never as popups. An unexpected failure in the host still answers the card (`analyzeResult` with the error), so it never stays at "Running…".
+- **Every user action shows its failure** (V2-T, spec T2): inline where it happened (Analyze cards, Step mode, the Target device list, the Settings key form and key list, Chat replies and the agent card, an exercise's feedback), otherwise a notification through `ErrorLogger.report` (sign-in, sign-out when the server-side session could not be ended, a lesson completed here but not saved to the account, the agent and local-storage handlers). The text is `describeError()`: the backend's `error` and `code`. Background work (live extraction, agent polling, workspace sync, the Learn data loaded after sign-in) keeps its status UI and writes failures to the **Quantum Studio Errors** output channel only.
 - **`RUNNER_BUSY`** (V2-GA: every runner job slot stayed taken for 2 s; backend `503` with `Retry-After: 1`) is **transient**. Monitor and Canvas keep the last valid state with the stale banner, whose tooltip reads "Runner busy" (`staleTitle()` in `circuit-views.js`); without a previous result the error box shows the backend's "Runner busy, try again.". Analyze shows "Runner busy, try again." inside the card. There is no automatic retry: the next edit or **Refresh** re-requests (switching back to the file does not, because of skip-identical). While Canvas is stale this way, line hints and cursor highlights are off.
 - **Signed out / expired token**: requests fail with `NOT_AUTHENTICATED` and the message "Please sign in again" (never "HTTP 403").
-- **Timeouts** (extension → backend): 10 s extract, 30 s analysis (spec §12.8).
+- **Timeouts** (extension → backend): `quantumStudio.timeouts.extractMs` (default 10 s) and `quantumStudio.timeouts.analyzeMs` (default 30 s); each must stay longer than the backend's (`EXTRACT_TIMEOUT_MS` 8 s, `ANALYZE_TIMEOUT_MS` 25 s), which stay longer than the runner's (5 s, 20 s).
 
 ---
 
@@ -710,7 +729,7 @@ state = {
 
 ### Token Management
 
-- JWT kept by `AuthService` in SecretStorage; sent only as `Authorization: Bearer` to `localhost:3000`
+- JWT kept by `AuthService` in SecretStorage; sent only as `Authorization: Bearer` to the configured backend (`quantumStudio.backendUrl`); use `https://` for anything that is not your own machine
 - Cleared on logout
 
 ### Network Exposure
@@ -744,7 +763,7 @@ state = {
 
 ## 🧪 Testing
 
-- Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `auth.test.js` (V2-AUTH) tests `TokenManager` with a shared fake SecretStorage, a scripted backend `fetch` and a controllable clock (proactive refresh, single-flight, one reactive retry, `REFRESH_EXPIRED` → one notification, `AUTH_UNAVAILABLE` → still signed in, rotation, two windows, the old-secret upgrade) and the sign-in callback server over real loopback (wrong path, method or nonce ignored, timeout). `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks. `inspector.test.js` (V2 F1) tests the Step-mode state machine and the scrubber (`media/inspector-model.js`: requests, results, staleness, Refresh, superseded and cancelled requests, keys, gate clicks, the 12-qubit cap, sphere windows), then `circuit-views.js` + `inspector.js` together in the fake DOM (toggle, slider, the `.is-step` mark, gate click → step vs Live `revealLine`, the paused banner, errors as text, the mode kept in webview state). `inspector-controller.test.js` tests `InspectorController` (the inspected text, cache, STALE, Refresh sequencing, errors with `parameters`, cancel, `inspectStale`, and the decoration: whole line, no selection change, reveal, every way it is cleared). `parameters.test.js` (V2 F4) tests the observable parser (both syntaxes and every error), the parameter store (defaults, clamping, ranges, the debounced commit, pruning, persistence, bad stored data), `ParameterStorage` (including the 200-circuit LRU cap), the sweep chart (ticks, layout, summary, keyboard, marker), and the strip, the Analyze cards and Step mode together in the fake DOM (hidden without parameters, one shared store, saved once per burst, stale → disabled, "Show all (N)", every card sends `parameterValues`, "Parameters changed. Run again", Observable validation and auto-update with latest wins, the sweep, Step mode re-runs). `compare.test.js` (V2 F6) tests the Compare wording model (default pair, fidelity never rounding up to 1.0000, phase as a multiple of π, the self-check line) and the Compare card and the Optimize self-check line in the fake DOM (the dropdowns and their defaults, one circuit → hint and Check disabled, running/Cancel/errors, results, a dropdown change clearing the result, both circuits' parameters sent, the stale notice, text-only insertion). The 3D view itself needs a browser and is checked by hand (F5). `target.test.js` (V2-F5) covers the Target model (device list, store, wording, map neighbourhood and projection), the SVG map, `TargetStorage`, `CircuitExtractorService.devices()`, and the Analyze cards running the real scripts in the fake DOM (the selector, what each card sends and shows, the "stays ideal" notes, the stale notice, Learn links, no `innerHTML`). `agent.test.js` (V2-F7) covers the Agent wording model (chips, actions, usage counter, the no-file hint), the toggle and run card in the fake DOM (click and arrow keys, aria, placeholder, every status, Outdated → Accept disabled + Re-run, the "already running" message, a new card per run, agent text never markup), the Settings model dropdown (Checking key… → dropdown with the Flash-Lite default, invalid key → no save, the retired-model warning), and `AgentController` with fake timers (polls every second only while visible and running, stops when hidden or finished, the automatic diff, Outdated during and after the run, Accept = exactly one WorkspaceEdit with one replacement, Reject, Cancel, AGENT_BUSY, Re-run on the current text). `vscode-stub.js` gained `WorkspaceEdit`, `Uri`, `Position`, `applyEdit`, `openTextDocument` and `commands`.
+- Unit tests (stubbed, no VS Code needed): `npm run test:unit` compiles and runs `frontend/test/run.js`. `auth.test.js` (V2-AUTH) tests `TokenManager` with a shared fake SecretStorage, a scripted backend `fetch` and a controllable clock (proactive refresh, single-flight, one reactive retry, `REFRESH_EXPIRED` → one notification, `AUTH_UNAVAILABLE` → still signed in, rotation, two windows, the old-secret upgrade) and the sign-in callback server over real loopback (wrong path, method or nonce ignored, timeout). `diagnostics.test.js` loads the compiled controllers against a small `vscode` stub (`vscode-stub.js`): squiggles, severity map, circuit-name prefix, staleness, runtime error, settings, quick fix, and the runtime-error line of `LiveCircuitController`. `monitor.test.js` runs `media/circuit-views.js` against a fake DOM (`fake-dom.js`): the Monitor card, `diagnosticsConfig`, text-only insertion, and the Canvas highlight for lines inside control-flow blocks. `inspector.test.js` (V2 F1) tests the Step-mode state machine and the scrubber (`media/inspector-model.js`: requests, results, staleness, Refresh, superseded and cancelled requests, keys, gate clicks, the 12-qubit cap, sphere windows), then `circuit-views.js` + `inspector.js` together in the fake DOM (toggle, slider, the `.is-step` mark, gate click → step vs Live `revealLine`, the paused banner, errors as text, the mode kept in webview state). `inspector-controller.test.js` tests `InspectorController` (the inspected text, cache, STALE, Refresh sequencing, errors with `parameters`, cancel, `inspectStale`, and the decoration: whole line, no selection change, reveal, every way it is cleared). `parameters.test.js` (V2 F4) tests the observable parser (both syntaxes and every error), the parameter store (defaults, clamping, ranges, the debounced commit, pruning, persistence, bad stored data), `ParameterStorage` (including the 200-circuit LRU cap), the sweep chart (ticks, layout, summary, keyboard, marker), and the strip, the Analyze cards and Step mode together in the fake DOM (hidden without parameters, one shared store, saved once per burst, stale → disabled, "Show all (N)", every card sends `parameterValues`, "Parameters changed. Run again", Observable validation and auto-update with latest wins, the sweep, Step mode re-runs). `compare.test.js` (V2 F6) tests the Compare wording model (default pair, fidelity never rounding up to 1.0000, phase as a multiple of π, the self-check line) and the Compare card and the Optimize self-check line in the fake DOM (the dropdowns and their defaults, one circuit → hint and Check disabled, running/Cancel/errors, results, a dropdown change clearing the result, both circuits' parameters sent, the stale notice, text-only insertion). The 3D view itself needs a browser and is checked by hand (F5). `target.test.js` (V2-F5) covers the Target model (device list, store, wording, map neighbourhood and projection), the SVG map, `TargetStorage`, `CircuitExtractorService.devices()`, and the Analyze cards running the real scripts in the fake DOM (the selector, what each card sends and shows, the "stays ideal" notes, the stale notice, Learn links, no `innerHTML`). `agent.test.js` (V2-F7) covers the Agent wording model (chips, actions, usage counter, the no-file hint), the toggle and run card in the fake DOM (click and arrow keys, aria, placeholder, every status, Outdated → Accept disabled + Re-run, the "already running" message, a new card per run, agent text never markup), the Settings model dropdown (Checking key… → dropdown with the Flash-Lite default, invalid key → no save, the retired-model warning), and `AgentController` with fake timers (polls every second only while visible and running, stops when hidden or finished, the automatic diff, Outdated during and after the run, Accept = exactly one WorkspaceEdit with one replacement, Reject, Cancel, AGENT_BUSY, Re-run on the current text). `vscode-stub.js` gained `WorkspaceEdit`, `Uri`, `Position`, `applyEdit`, `openTextDocument` and `commands`. `collapse.test.js` (V2-T, X-1) covers the collapse model (defaults, sanitizing, persistence, the dot), the card headers in the fake DOM with the real `analyze.js` (aria wiring, native button + focus ring, toggling and `analyzeCardsSave`, `analyzeCardsState`, the hidden run button, the result-ready dot incl. sweep and errors but not cancels, the Observable not following the sliders while closed, the Target and strip not folding) and `CardStateStorage`. `config.test.js` (V2-T, T1/T2) covers `ExtensionConfig` (URL validation, defaults, invalid values, change events), every request following the URL setting live (`TokenManager`, the circuit endpoints and their timeout setting), the layering warning (both cases, once, silent when the backend is down or old), `HttpStatusError` / `describeError`, the sign-out warning when the server-side session could not be ended, and `recheckAfterBackendChange` (tokens kept, "backend unavailable" for an unreachable new URL).
 - Compile: `npm run compile` (runs `node node_modules/typescript/bin/tsc -p ./`, which also works where `node_modules/.bin` files are not executable).
 - Lint is not configured yet: ESLint 9 is installed but there is no `eslint.config.js`, so `npm run lint` fails. `npm run test` also fails because its `pretest` step runs lint. There are no VS Code integration tests yet (the stubbed unit tests above are all there is).
 - Manual verification: run the backend (backend README), press `F5`, and walk through the five tabs. The maintainers' checklist lives in `docs/handoff/UI_REBUILD.md` §10.3–§10.4 (not in this repository).

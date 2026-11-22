@@ -62,7 +62,7 @@ The sidebar has five tabs: **Monitor**, **Canvas**, **Analyze**, **Chat** and **
 - **Parameter strip**: circuits with symbolic parameters (`Parameter`, `ParameterVector`) get a slider and number box per parameter (default range −π…π, editable), at the top of Analyze and above the scrubber in Step mode; values and ranges are remembered per file across restarts. Step mode and the Observable value follow the sliders after a short pause; the other cards say "Parameters changed. Run again"
 
 ### Analyze
-Five cards that run on the selected circuit:
+Six cards that run on the selected circuit. Each card's title folds it open or closed (mouse or keyboard); **Simulation** starts open and the others closed, and your layout is remembered per workspace. A card's action runs only while it is open; a result that arrives while it is folded puts a small dot on its title. The Target and the parameter strip always stay visible:
 - **Simulation**: measurement histogram for a chosen number of shots
 - **Statevector**: the circuit's amplitudes
 - **Noise**: simulate under a noise model of your choice and strength, compared with the ideal result
@@ -78,7 +78,7 @@ Long runs show a **Cancel** link.
 - **Context toggle**: lets the assistant see your current code and circuit
 - **Socratic mode**: guided learning through hints and questions
 - **Streak counter** for daily practice
-- **Agent mode** (`Ask | Agent` toggle): give a goal for the active Qiskit file; the agent edits it, checks the edit with the simulator (extraction, simulation, statevector, diagnostics, equivalence) within fixed caps, and shows a diff you Accept or Reject. Nothing is applied without Accept, and one Ctrl+Z undoes it
+- **Agent mode** (`Ask | Agent` toggle): give a goal for the active Qiskit file; the agent edits it, checks the edit with the simulator (extraction, simulation, statevector, diagnostics, equivalence) within caps (5 edit attempts, 10 runner calls, 2 minutes by default), and shows a diff you Accept or Reject. Nothing is applied without Accept, and one Ctrl+Z undoes it
 - **Privacy**: your file's text is sent to Google Gemini (with your own key) only when you use Ask or Agent
 
 ### Learn
@@ -88,7 +88,10 @@ Long runs show a **Cancel** link.
 - **Attempt History**: your previous attempts
 
 ### Settings
-Opened from the gear in the title bar. Sign in or out, manage your encrypted AI API keys (paste a Gemini key and pick a model from the ones the key offers; Flash-Lite is the default because its free tier allows the most requests), and find the developer contact.
+Opened from the gear in the title bar. Sign in or out, manage your encrypted AI API keys (paste a Gemini key and pick a model from the ones the key offers; Flash-Lite is the default because its free tier allows the most requests), and find the developer contact. Where the backend runs and how long to wait for it are VS Code settings (see [Configuration](#-configuration)).
+
+### Errors are always shown
+When a request to the backend fails, you see why: in place where it happened when there is one (an Analyze card, the key form or key list in Settings, a Chat reply, an exercise's feedback) and as a VS Code notification otherwise (for example sign-in or sign-out). The message is the backend's own, with its error code. Typing-time extraction and background polling keep their status line instead of popping up notifications.
 
 ---
 
@@ -109,6 +112,10 @@ Docker container. Circuit simulation is not sent to a quantum computer or a clou
   with parameters, moving a slider re-runs it (and the Observable value, once computed) after
   a 300 ms pause, only while that tab is showing; nothing else re-runs by itself.
 - On laptops, expect fan noise and faster battery drain during heavy runs.
+- Simulation libraries use as many threads as the runner's CPU quota allows (1 by default), not
+  one per CPU of your machine, so raising `cpus` also lets each run use more threads.
+- **Fake devices** (the Analyze Target) are smaller than the chips they copy: device runs take up
+  to 10 qubits (Optimize 15), 14 qubits after routing and 2,000 shots.
 
 **Monitor it:** `docker stats qiskit-runner`, or your system monitor.
 
@@ -129,7 +136,7 @@ After editing, apply the change with
 > ⚠️ Each extra qubit **doubles** the memory a statevector needs. Raise the qubit
 > caps one at a time, and raise `memory` with them.
 
-The time limits (5 seconds per circuit extraction, 20 seconds per analysis run) are fixed for now.
+The time limits are configurable too: see [Configuration](#-configuration).
 
 ---
 
@@ -188,7 +195,7 @@ Services (TypeScript)
     ├─ AIService → Backend Chat Proxy
     └─ StateManager → Local Storage
     ↓
-Backend (Node.js Express, http://localhost:3000)
+Backend (Node.js Express, quantumStudio.backendUrl, default http://localhost:3000)
     ├─ /api/circuit/extract|simulate|statevector|noise|optimize → qiskit-runner
     ├─ /api/auth → Keycloak
     ├─ /api/ai/chat → Google Gemini
@@ -228,7 +235,7 @@ npm install
 
 #### 3. Start the Backend
 
-The extension talks to the backend at `http://localhost:3000` (currently fixed; it is not configurable yet). Start the backend first, as described in the [backend README](../quantum-studio-backend/README.md#-getting-started), and check `curl http://localhost:3000/health`.
+The extension talks to the backend at `http://localhost:3000` by default (setting `quantumStudio.backendUrl`). Start the backend first, as described in the [backend README](../quantum-studio-backend/README.md#-getting-started), and check `curl http://localhost:3000/health`.
 
 #### 4. Compile TypeScript
 
@@ -359,21 +366,25 @@ quantum-studio/
 
 The extension connects to `quantum-studio-backend` via HTTP:
 
-**Address**: `http://localhost:3000` (your own machine; currently fixed in the extension)
+**Address**: the `quantumStudio.backendUrl` setting, default `http://localhost:3000` (your own machine). A change applies at once: your sign-in is kept and checked again against the new address.
 
 ### API Endpoints Used
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/api/auth/login` | GET | Initiate Keycloak login |
-| `/api/auth/logout` | GET | Logout |
+| `/health` | GET | No sign-in needed; reports the backend's timeouts (the extension warns if its own are not longer) |
+| `/api/auth/login` | GET | Opens the Keycloak sign-in in the browser |
+| `/api/auth/exchange`, `/api/auth/refresh` | POST | One-time code → tokens; token refresh |
+| `/api/auth/logout` | POST | Sign-out (ends the session at Keycloak) |
 | `/api/auth/me` | GET | Get current user |
-| `/api/circuit/extract` | POST | Extract circuits from code (Monitor, Canvas) |
-| `/api/circuit/simulate`, `/statevector`, `/noise`, `/optimize` | POST | Analyze tab cards |
+| `/api/circuit/extract` | POST | Extract circuits from code (Monitor, Canvas, diagnostics) |
+| `/api/circuit/simulate`, `/statevector`, `/noise`, `/optimize`, `/observable`, `/sweep`, `/equivalence` | POST | Analyze tab cards |
+| `/api/circuit/inspect` | POST | Canvas Step mode |
 | `/api/circuit/devices` | GET | The fake IBM devices for the Target switch; `simulate`, `noise` and `optimize` take a `target` |
 | `/api/ai/chat` | POST | AI chat |
 | `/api/ai/agent` (+ `GET`/`DELETE /:runId`) | POST | Agent mode runs |
 | `/api/ai/models` | POST / GET | Models a Gemini key offers (Settings) |
+| `/api/api-keys` | GET/POST/PATCH/DELETE | Your AI keys (Settings) |
 | `/api/practice` | POST/GET | Exercise tracking |
 | `/api/progress` | GET/POST | Learning progress |
 
@@ -413,7 +424,35 @@ The extension uses Keycloak via OpenID Connect:
 
 Circuits larger than these limits show a "Show drawing" button in Canvas instead of drawing automatically.
 
-The backend URL (`http://localhost:3000`) and the request timeouts are not settings yet.
+### Backend address and timeouts
+
+```json
+{
+  "quantumStudio.backendUrl": "http://localhost:3000",
+  "quantumStudio.timeouts.extractMs": 10000,
+  "quantumStudio.timeouts.analyzeMs": 30000
+}
+```
+
+All three apply at once, without a reload. `backendUrl` must be `http(s)://host[:port]` with no path (a trailing `/` is ignored); an invalid value is reported and the default is used. Changing it keeps your sign-in and checks it again against the new backend.
+
+### Every time limit, and how they fit together
+
+A request passes three layers, and each must wait **longer** than the one behind it, so the inner layer can report what went wrong before the outer one gives up: **runner < backend < extension**. The backend warns at start-up if its timeouts are not longer than the runner's, and the extension warns once if its are not longer than the backend's.
+
+| Knob | Where | Default | Controls |
+|---|---|---|---|
+| `EXEC_TIMEOUT` | runner, `docker-compose.yml` | `5` s | Running your code for circuit extraction |
+| `ANALYZE_TIMEOUT` | runner, `docker-compose.yml` | `20` s | One analysis (Analyze cards, Step mode) |
+| `EXTRACT_TIMEOUT_MS` | backend `.env` | `8000` | Backend → runner, extraction |
+| `ANALYZE_TIMEOUT_MS` | backend `.env` | `25000` | Backend → runner, analysis and the device list |
+| `AGENT_TIMEOUT_MS` | backend `.env` | `120000` | Wall-clock cap of one Agent run |
+| `GEMINI_TIMEOUT_MS` | backend `.env` | `30000` | One Gemini request (Ask, Agent) |
+| `GEMINI_RPM_FLASH_LITE` / `GEMINI_RPM_OTHER` | backend `.env` | `15` / `5` | Assumed Gemini requests per minute (Agent pacing) |
+| `quantumStudio.timeouts.extractMs` | VS Code setting | `10000` | Extension → backend, extraction |
+| `quantumStudio.timeouts.analyzeMs` | VS Code setting | `30000` | Extension → backend, analysis and the device list |
+
+The runner's CPU, memory and qubit caps are in [Tuning the limits](#tuning-the-limits); the backend's knobs are described in its `.env.example`.
 
 ---
 
@@ -421,13 +460,13 @@ The backend URL (`http://localhost:3000`) and the request timeouts are not setti
 
 ### Extension Won't Load
 
-1. Check VS Code version ≥ 1.108.0
+1. Check VS Code version ≥ 1.109.0
 2. Reload window: `Ctrl+Shift+P` → "Developer: Reload Window"
 
 ### Circuit Diagram Not Showing
 
 1. Ensure a Python file with `QuantumCircuit` is open
-2. Verify `quantum-studio-backend` is running on port 3000
+2. Verify `quantum-studio-backend` is running at the `quantumStudio.backendUrl` address (default port 3000)
 3. Check you are logged in
 
 ### Backend Connection Error

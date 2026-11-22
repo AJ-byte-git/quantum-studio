@@ -545,7 +545,8 @@ test('Statevector, Observable (and its sweep) and Compare stay ideal and say so;
         assert.strictEqual(env.text(note(op)), 'Ideal simulation; the target applies to Simulation, Noise and Optimize');
     });
     ['simulate', 'noise', 'optimize'].forEach(op => assert.strictEqual(note(op), undefined, op + ' uses the target: no such note'));
-    assert.strictEqual(env.byClass(env.section('statevector'), 'target-ideal-note')[0], env.section('statevector').children[1], 'right under the title');
+    // V2-T X-1: the card is header + body; the note opens the body.
+    assert.strictEqual(env.byClass(env.section('statevector'), 'target-ideal-note')[0], env.section('statevector').children[1].children[0], 'right under the title');
     env.$('an-obs-input').value = 'ZZ';
     ['statevector', 'observable', 'equivalence'].forEach(op => {
         const req = env.run(op);
