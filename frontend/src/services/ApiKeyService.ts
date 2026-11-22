@@ -49,7 +49,7 @@ export class ApiKeyService {
         if (res.status >= 200 && res.status < 300) {
             try { return JSON.parse(data); } catch { throw new Error('Invalid JSON'); }
         }
-        throw new HttpStatusError(res.status, data);   // the backend's error text and code (V2-T)
+        throw new HttpStatusError(res.status, data);   // the backend's error text and code
     }
 
     /** Remove an API key by ID. */

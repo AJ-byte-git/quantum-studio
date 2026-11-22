@@ -57,7 +57,7 @@ export class AIService {
         } catch (err: any) {
             if (err instanceof NotAuthenticatedError) throw new Error('Not authenticated');
             if (err instanceof BackendUnavailableError) throw new Error(err.message);
-            throw new Error(errorText(err));   // e.g. "Cannot reach the Quantum Studio backend at … (ECONNREFUSED)" (V2-T)
+            throw new Error(errorText(err));   // e.g. "Cannot reach the Quantum Studio backend at … (ECONNREFUSED)"
         }
 
         const data = await res.text();

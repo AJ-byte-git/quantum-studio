@@ -66,7 +66,7 @@ function createStub() {
             onDidOpenTextDocument: makeEvent(),
             onDidSaveTextDocument: makeEvent(),
             onDidChangeConfiguration: makeEvent(),
-            /** Applied WorkspaceEdits (V2-F7 tests); each replace is applied to the matching stub document. */
+            /** Applied WorkspaceEdits (Agent mode tests); each replace is applied to the matching stub document. */
             appliedEdits: [],
             async applyEdit(edit) {
                 stub.workspace.appliedEdits.push(edit);

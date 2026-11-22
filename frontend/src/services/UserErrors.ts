@@ -2,8 +2,8 @@ import { BackendUnavailableError, HttpStatusError, NotAuthenticatedError } from 
 import { backendUrl } from './ExtensionConfig';
 
 /**
- * What to tell the user when a backend call fails (V2-T, spec T2): the backend's own `error` text and `code`
- * (V1 spec §12.2 envelope) when it sent one, else a plain reason (signed out, unreachable, timed out).
+ * What to tell the user when a backend call fails: the backend's own `error` text and `code`
+ * (the `{ error, code }` envelope) when it sent one, else a plain reason (signed out, unreachable, timed out).
  */
 export interface UserError { message: string; code: string }
 

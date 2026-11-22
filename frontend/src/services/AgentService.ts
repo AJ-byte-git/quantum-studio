@@ -1,7 +1,7 @@
 import { backendJson, PostOutcome } from './CircuitExtractorService';
 
 /**
- * Client for Agent mode (`/api/ai/agent`, V2 spec §10) and the Gemini model list (`/api/ai/models`, V2-F7).
+ * Client for Agent mode (`/api/ai/agent`) and the Gemini model list (`/api/ai/models`).
  * Every call goes through `backendJson` (auth refresh, timeouts, error envelopes); none of them throws.
  */
 

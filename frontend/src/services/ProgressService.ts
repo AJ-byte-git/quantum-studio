@@ -49,7 +49,7 @@ export class ProgressService {
 
     /**
      * Record a lesson as completed on the backend. The lesson is already completed locally (the local state is the
-     * fallback offline); a failure rejects so the caller can tell the user it was not saved (V2-T).
+     * fallback offline); a failure rejects so the caller can tell the user it was not saved.
      */
     public async recordLessonComplete(domainId: string, lessonId: string): Promise<void> {
         const auth = AuthService.getInstance();

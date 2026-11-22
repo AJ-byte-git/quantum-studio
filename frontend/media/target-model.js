@@ -1,5 +1,5 @@
 /* =========================================================================
-   target-model.js: the Target switch of Analyze (V2 spec §8, "F5").
+   target-model.js: the Target switch of Analyze.
 
    No DOM and no `vscode` here, so it runs under plain Node for the unit tests
    (frontend/test/target.test.js). analyze.js turns these plain objects into DOM
@@ -34,7 +34,7 @@
     const IDEAL = Object.freeze({ type: 'ideal' });
     const APPLIES_TO = Object.freeze(['simulate', 'noise', 'optimize']);
     const DEVICE_NOISE_MODEL = 'device';
-    const MAX_DEVICE_SHOTS = 2000;            // the runner's cap with a device target (V2 spec §8.1)
+    const MAX_DEVICE_SHOTS = 2000;            // the runner's cap with a device target
     const IDEAL_NOTE = 'Ideal simulation; the target applies to Simulation, Noise and Optimize';
     const MAX_PAIRS_SHOWN = 2;
     const DEEPER_FROM = 1.1;                  // below this ratio the circuit is "about as deep"
@@ -320,7 +320,7 @@
 
     /**
      * The part of the chip to draw: `{ ids, edges, shown, total }`. `hops` = 0 draws the whole chip, else the
-     * used qubits plus everything within `hops` links of them (F5-1: the neighbourhood by default). Edges are
+     * used qubits plus everything within `hops` links of them (the neighbourhood by default). Edges are
      * `[a, b, unusable]` with both ends drawn.
      */
     function neighbourhood(map, hops) {

@@ -1,6 +1,5 @@
 /* =========================================================================
-   inspector.js: Canvas Step mode, the step-through State Inspector
-   (V2 spec §4, "F1"; research §3.1/§3.2).
+   inspector.js: Canvas Step mode, the step-through State Inspector.
 
    - A `Live | Step` toggle at the top of Canvas. Entering Step sends one
      `inspectRun`; the extension answers `inspectResult` (all steps at once,
@@ -12,7 +11,7 @@
    - `inspectStep { uri, line }` asks the extension to mark the step's line.
    - The mode is remembered per file (webview state) for the session.
 
-   Parameters (V2 spec §7, "F4"): the parameter strip (param-strip.js, the same
+   Parameters: the parameter strip (param-strip.js, the same
    store as Analyze) sits above the scrubber. Each request carries the current
    `parameterValues`; a slider move re-runs /inspect 300 ms after the last
    change (latest wins) while the steps already shown stay on screen.
@@ -33,7 +32,7 @@
     const M = window.InspectorModel;
     if (!store || !M || !document.getElementById('canvas-mode')) return;
 
-    const SLOW_AFTER_MS = 2000;   // spec §4 (same as the Live pipeline)
+    const SLOW_AFTER_MS = 2000;   // same as the Live pipeline
     const RUNNER_HINT = 'docker compose --profile qiskit up -d qiskit-runner';
     const MINUS = '−';
     const NAMES_SHOWN = 10;
@@ -224,7 +223,7 @@
     // The toggle's availability follows the extraction (no Canvas re-render from here).
     store.subscribe(() => renderToggle(activeUri() ? stateFor(activeUri()) : null));
 
-    // ── Parameter strip (V2-F4) ────────────────────────────────────────────
+    // ── Parameter strip ────────────────────────────────────────────
     if (paramsSlot && window.ParamStrip) window.ParamStrip.mount(paramsSlot);
     if (paramStore) {
         // 300 ms after the last slider change (the store debounces): inspect again with the new values.
@@ -284,7 +283,7 @@
         renderTargetNote(step);
     }
 
-    /** V2-F5: Step mode is always an ideal simulation; say so while a device is the Analyze target. */
+    /** Step mode is always an ideal simulation; say so while a device is the Analyze target. */
     function renderTargetNote(step) {
         const note = $('inspector-target-note');
         if (note) note.hidden = !(step && window.targetStore && window.targetStore.isDevice());
@@ -449,7 +448,7 @@
         const strip = paramStore ? paramStore.selection() : null;
         const namesOf = Array.isArray(err.parameters) && err.parameters.length ? err.parameters : null;
         if (err.code === 'UNBOUND_PARAMETERS' && namesOf && strip && namesOf.every(n => strip.names.includes(n))) {
-            // Every one of them has a slider (V2-F4), so this can only be a race: say it plainly.
+            // Every one of them has a slider, so this can only be a race: say it plainly.
             hint = null;
         } else if (err.code === 'UNBOUND_PARAMETERS') {
             const names = namesOf;

@@ -1,6 +1,5 @@
 /* =========================================================================
-   sweep-chart.js: the sweep line chart of the Observable card
-   (V2 spec §7, "F4"). Drawn by hand as SVG: no chart library.
+   sweep-chart.js: the sweep line chart of the Observable card. Drawn by hand as SVG: no chart library.
 
    - `layout`, `niceTicks`, `summarize` and the formatters are pure, so they
      run under plain Node for the unit tests (frontend/test/parameters.test.js).

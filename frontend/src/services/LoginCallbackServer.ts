@@ -4,7 +4,7 @@ import { randomBytes, timingSafeEqual } from 'crypto';
 
 /**
  * The one-shot local HTTP server that receives the browser redirect at the end of
- * sign-in (V2-AUTH).
+ * sign-in.
  *
  * - Listens on 127.0.0.1 only, on a random port.
  * - Answers only `GET /callback/<random secret>`; any other path or method gets 404

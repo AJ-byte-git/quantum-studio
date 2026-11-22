@@ -1,5 +1,5 @@
 /* =========================================================================
-   card-collapse.js: which Analyze cards are open (V2 spec §12 X-1, V2-T).
+   card-collapse.js: which Analyze cards are open.
 
    Every Analyze card (Simulation, Statevector, Noise, Optimize, Observable,
    Compare) has a collapsible header. Simulation starts expanded, the others

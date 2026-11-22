@@ -1,5 +1,5 @@
 /* =========================================================================
-   api-keys.js: Settings → AI API Keys and the Chat key selector (V2-F7, 1b).
+   api-keys.js: Settings → AI API Keys and the Chat key selector.
 
    - Adding a key: pasting it shows "Checking key…", the extension asks the
      backend which models the key offers (POST /api/ai/models, which also
@@ -11,7 +11,7 @@
    - Labels, model names and errors are user- or server-derived: DOM nodes and
      textContent only.
 
-   - V2-T: a failed load or removal shows its reason above the list
+   - A failed load or removal shows its reason above the list
      (`renderKeys(list, error)`, `apiKeyDeleteResult`).
 
    Messages: in `apiKeyModelsResult`, `apiKeyModelStatus`, `apiKeyAddResult`,
@@ -29,7 +29,7 @@
 
     let keys = [];
     let statuses = {};
-    let listError = null;   // V2-T: why the list could not be loaded, or a key could not be removed
+    let listError = null;   // Why the list could not be loaded, or a key could not be removed
     const deleting = new Set();
     let checkTimer = null;
     let checkSeq = 0;
@@ -60,7 +60,7 @@
 
     // ── saved keys ───────────────────────────────────────────────────────────
 
-    /** `error` (V2-T): a load failure to show instead of "No keys found." (undefined keeps the current one). */
+    /** `error`: a load failure to show instead of "No keys found." (undefined keeps the current one). */
     function renderKeys(list, error) {
         keys = Array.isArray(list) ? list : [];
         if (error !== undefined) listError = error || null;

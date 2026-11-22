@@ -1,5 +1,5 @@
 /* =========================================================================
-   inspector-model.js: the Canvas Step mode state machine (V2 spec §4, "F1").
+   inspector-model.js: the Canvas Step mode state machine.
 
    No DOM here, so it runs under plain Node for the unit tests
    (frontend/test/inspector.test.js). inspector.js keeps one state per file
@@ -13,7 +13,7 @@
    status: 'idle'    Live mode, or Step mode with nothing requested yet
            'loading' request in flight (< 2s)      'slow' (≥ 2s, Cancel shown)
            'ready'   result shown (`stale`: the code changed since; `updating`: a request for
-                     new parameter values is in flight and the shown result stays, V2-F4)
+                     new parameter values is in flight and the shown result stays)
            'paused'  the code changed and there is no result: "Refresh to re-run"
            'error'   the request failed (`error`); the Live drawing stays usable
            'cancelled'
@@ -22,8 +22,8 @@
 (function (root) {
     'use strict';
 
-    const MAX_QUBITS = 12;          // V2 spec §4.3 (the runner checks it too)
-    const SPHERE_WINDOW = 8;        // spheres shown at once (research §3.2)
+    const MAX_QUBITS = 12;          // the runner checks it too
+    const SPHERE_WINDOW = 8;        // spheres shown at once
 
     function initial() {
         return {
@@ -37,8 +37,8 @@
             elapsedMs: null,
             current: 0,           // current step, 0 … lastStep(state)
             stale: false,
-            valuesKey: null,      // JSON of the parameter values the shown / requested steps are for (V2-F4)
-            updating: false,      // a parameter-value re-run is in flight; the shown steps stay meanwhile (V2-F4)
+            valuesKey: null,      // JSON of the parameter values the shown / requested steps are for
+            updating: false,      // a parameter-value re-run is in flight; the shown steps stay meanwhile
             error: null,          // { message, code, parameters }
             note: null,           // a message shown with the paused banner (e.g. why Refresh failed)
             lastLine: undefined,  // last line posted with inspectStep (skip repeats)
@@ -174,7 +174,7 @@
      *   { type: 'params', circuit, numQubits, parameterValues }
      *                                                the parameter values changed (committed 300 ms after the
      *                                                last slider move, latest wins): inspect again, keeping the
-     *                                                steps shown until the new ones arrive (V2-F4)
+     *                                                steps shown until the new ones arrive
      *   { type: 'slow', requestId }                  2s passed
      *   { type: 'result', msg }                      inspectResult from the extension
      *   { type: 'cancelled', msg }                   inspectCancelled

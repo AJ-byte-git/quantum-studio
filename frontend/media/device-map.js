@@ -1,5 +1,5 @@
 /* =========================================================================
-   device-map.js: the device map of Analyze (V2 spec §8, "F5", decision F5-1).
+   device-map.js: the device map of Analyze.
 
    A small coupling graph of the chip, drawn by hand as SVG (DOM calls only: no
    library, no innerHTML). By default it shows the neighbourhood of the qubits the
@@ -19,7 +19,7 @@
 
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const M = typeof module !== 'undefined' && module.exports ? require('./target-model.js') : root.TargetModel;
-    const HOPS = 1;                   // F5-1: the used qubits + 1 link
+    const HOPS = 1;                   // The used qubits + 1 link
     const SIDEBAR_WIDTH = 190;
 
     function svg(document, tag, attrs, text) {

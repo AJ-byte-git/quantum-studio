@@ -102,7 +102,7 @@ try {
 
 Use `console.log/error/warn` for diagnostics (while debugging they appear in the Debug Console of the Extension Development Host). Errors that a user should be able to report go through `ErrorLogger`, which writes to the **Quantum Studio Errors** output channel.
 
-**No silent failures** (V2-T): a backend call made from a user action must show its failure. Prefer an inline message where the action happened (post an error result to the webview and render it with `textContent`); otherwise call `logger.report('What the user did', err)`, which logs it and shows a notification with the backend's error text and code (`describeError()` in `UserErrors.ts`). `logger.wrap(fn, context)` does the same for a wrapped function. Never `catch(() => {})` a user action; background work (polling, live extraction) may log to the output channel instead.
+**No silent failures**: a backend call made from a user action must show its failure. Prefer an inline message where the action happened (post an error result to the webview and render it with `textContent`); otherwise call `logger.report('What the user did', err)`, which logs it and shows a notification with the backend's error text and code (`describeError()` in `UserErrors.ts`). `logger.wrap(fn, context)` does the same for a wrapped function. Never `catch(() => {})` a user action; background work (polling, live extraction) may log to the output channel instead.
 
 ```typescript
 console.log('Circuit extraction started');

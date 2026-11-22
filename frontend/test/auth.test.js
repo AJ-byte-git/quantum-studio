@@ -1,5 +1,5 @@
 'use strict';
-/** TokenManager (refresh, single-flight, retry, expiry, multi-window, upgrade path) and the sign-in callback server (V2-AUTH). */
+/** TokenManager (refresh, single-flight, retry, expiry, multi-window, upgrade path) and the sign-in callback server. */
 const assert = require('assert');
 const http = require('http');
 const path = require('path');

@@ -1,5 +1,5 @@
 'use strict';
-/** DiagnosticsController, the quick fix and the runtime-error plumbing of LiveCircuitController (V2-F3). */
+/** DiagnosticsController, the quick fix and the runtime-error plumbing of LiveCircuitController. */
 const assert = require('assert');
 const path = require('path');
 const { install, makeDoc } = require('./vscode-stub');

@@ -3,7 +3,7 @@ import { analyzeTimeoutMs, backendUrl, extractTimeoutMs } from './ExtensionConfi
 
 // ─── Public Interfaces ────────────────────────────────────────────────────────
 
-/** One circuit from `POST /api/circuit/extract` (spec §12.3). */
+/** One circuit from `POST /api/circuit/extract`. */
 export interface CircuitMetadata {
     /** Name of the Python variable holding the QuantumCircuit object. */
     name: string;
@@ -32,24 +32,24 @@ export interface CircuitMetadata {
     /** `qc.count_ops()` as `{ name: count }`. */
     ops: Record<string, number>;
     /**
-     * V2 (GB): the source line of each instruction, parallel to `qc.data`; null
-     * where unknown. Optional: absent from runners older than V2-GB.
+     * The source line of each instruction, parallel to `qc.data`; null
+     * where unknown. Optional: absent from older runners.
      */
     lines?: (SourceLine | null)[] | null;
     /**
-     * V2 (F2): which characters of `textDraw` each instruction occupies; null
+     * Which characters of `textDraw` each instruction occupies; null
      * when the runner could not map the drawing reliably.
      */
     drawingMap?: DrawingMapEntry[] | null;
     /**
-     * V2 (F3): the line of `qc = QuantumCircuit(...)` (1-based), or null when
+     * The line of `qc = QuantumCircuit(...)` (1-based), or null when
      * unknown. Circuit-wide diagnostics are anchored here.
      */
     creationLine?: number | null;
-    /** V2 (F3): the runner's quantum lint results for this circuit. Absent from older runners. */
+    /** The runner's quantum lint results for this circuit. Absent from older runners. */
     diagnostics?: CircuitDiagnostic[];
     /**
-     * V2 (F4): the circuit's free parameters in Qiskit's order (`ParameterVector` elements are
+     * The circuit's free parameters in Qiskit's order (`ParameterVector` elements are
      * named `θ[0]`, `θ[1]`, …); empty when there are none. Absent from older runners.
      */
     parameters?: { name: string }[];
@@ -75,7 +75,7 @@ export interface SourceLine {
     /** Every `<user_code>` frame, innermost first (`callLines[0] === line`). */
     callLines: number[];
     /**
-     * V2 (F3), control-flow instructions only: one list per block of the
+     * Control-flow instructions only: one list per block of the
      * operation (`if` / `else`, loop body, switch cases), each parallel to
      * that block's instructions and shaped like `lines` (blocks nest).
      */
@@ -106,11 +106,11 @@ export interface ExtractionResult {
     success: boolean;
     circuits: CircuitMetadata[];
     error: string | null;
-    /** Machine-readable error code (spec §12.2, or a client-side code below). */
+    /** Machine-readable error code (or a client-side code below). */
     code?: string;
-    /** V2 (F3): 1-based line of a runtime error in the user's code (never for syntax errors). */
+    /** 1-based line of a runtime error in the user's code (never for syntax errors). */
     line?: number;
-    /** V2 (F3): diagnostics rule id of the error, e.g. `compose-width`; absent for other runtime errors. */
+    /** Diagnostics rule id of the error, e.g. `compose-width`; absent for other runtime errors. */
     rule?: string;
     /** True when the caller's AbortSignal fired (user cancel or superseded request). */
     cancelled?: boolean;
@@ -119,12 +119,12 @@ export interface ExtractionResult {
 export type AnalyzeOp = 'simulate' | 'statevector' | 'noise' | 'optimize' | 'observable' | 'sweep' | 'equivalence';
 export const ANALYZE_OPS: readonly AnalyzeOp[] = ['simulate', 'statevector', 'noise', 'optimize', 'observable', 'sweep', 'equivalence'];
 /**
- * Every `/api/circuit/<op>` analysis endpoint: the Analyze cards' ops (V2-F4 added `observable` and
- * `sweep`, V2-F6 `equivalence`: its payload names `circuitA` and `circuitB`) plus the State Inspector (V2-F1). Every one accepts `parameterValues: { name: number }`.
+ * Every `/api/circuit/<op>` analysis endpoint: the Analyze cards' ops (`equivalence` takes a payload that
+ * names `circuitA` and `circuitB`) plus the State Inspector. Every one accepts `parameterValues: { name: number }`.
  */
 export type CircuitOp = AnalyzeOp | 'inspect';
 
-/** One step of `POST /api/circuit/inspect` (V2 spec §4.3). */
+/** One step of `POST /api/circuit/inspect`. */
 export interface InspectStep {
     /** Index in `qc.data` of the instruction just applied; null for step 0 (the initial state). */
     index: number | null;
@@ -152,7 +152,7 @@ export interface InspectResult {
     stoppedAt: { index: number; name: string; line: number | null; reason: string } | null;
 }
 
-/** One entry of `GET /api/circuit/devices` (V2 spec §8): a fake IBM device, a local snapshot of a real chip. */
+/** One entry of `GET /api/circuit/devices`: a fake IBM device, a local snapshot of a real chip. */
 export interface DeviceInfo {
     name: string;
     numQubits: number;
@@ -183,14 +183,14 @@ export interface AnalyzeResult {
     meta?: AnalyzeMeta;
     error?: string;
     code?: string;
-    /** V2 (F1, every op since F4): the unbound parameter names of a `UNBOUND_PARAMETERS` error. */
+    /** The unbound parameter names of a `UNBOUND_PARAMETERS` error. */
     parameters?: string[];
     cancelled?: boolean;
 }
 
 /**
  * Error codes produced by the extension itself, in addition to the backend
- * codes of spec §12.2.
+ * codes of the backend's error envelope.
  */
 export const CLIENT_ERROR_CODES = {
     notAuthenticated: 'NOT_AUTHENTICATED',
@@ -202,7 +202,7 @@ export const CLIENT_ERROR_CODES = {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-// Extension → backend timeouts (spec §12.8) and the backend URL are settings since V2-T (ExtensionConfig.ts):
+// Extension → backend timeouts and the backend URL are settings (ExtensionConfig.ts):
 // quantumStudio.timeouts.extractMs (default 10 s), quantumStudio.timeouts.analyzeMs (default 30 s),
 // quantumStudio.backendUrl (default http://localhost:3000). Read per request, so a change applies at once.
 
@@ -217,7 +217,7 @@ const MAX_PARAMETER_NAMES = 1000;
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 /**
- * Client for the backend circuit endpoints (`/api/circuit/*`, spec §12).
+ * Client for the backend circuit endpoints (`/api/circuit/*`).
  * The backend runs the user's Python code in the qiskit-runner sandbox.
  */
 export class CircuitExtractorService {
@@ -242,8 +242,7 @@ export class CircuitExtractorService {
     }
 
     /**
-     * `POST /api/circuit/<op>` (spec §12.4–§12.7, `/inspect`, V2 spec §4.3, and `/observable`,
-     * `/sweep`, V2 spec §7, and `/equivalence`, V2 spec §9).
+     * `POST /api/circuit/<op>` (including `/inspect`, `/observable`, `/sweep` and `/equivalence`).
      * `payload` holds code, circuit and the op's params.
      */
     async analyze(op: CircuitOp, payload: Record<string, unknown>, signal?: AbortSignal): Promise<AnalyzeResult> {
@@ -265,7 +264,7 @@ export class CircuitExtractorService {
         return { success: true, circuit: data.circuit, result: data.result, meta: data.meta };
     }
 
-    /** `GET /api/circuit/devices` (V2 spec §8): the curated fake IBM devices. The first call starts the runner's device lane (~2 s). */
+    /** `GET /api/circuit/devices`: the curated fake IBM devices. The first call starts the runner's device lane (~2 s). */
     async devices(signal?: AbortSignal): Promise<DevicesResult> {
         const out = await this.postJson<{ success?: boolean; devices?: unknown }>('/api/circuit/devices', undefined, { signal, timeoutMs: analyzeTimeoutMs(), method: 'GET' });
         if (out.kind === 'cancelled') {
@@ -295,7 +294,7 @@ export class CircuitExtractorService {
 /**
  * Sends JSON to the backend (with `method: 'GET'` / `'DELETE'` and no body, just the request). Never throws:
  * returns `ok`, `cancelled` (the caller's signal fired) or `error` (HTTP error envelope, timeout, network).
- * Shared by the circuit endpoints and, since V2-F7, the agent and model-list calls.
+ * Shared by the circuit endpoints and by the agent and model-list calls.
  */
 export async function backendJson<T>(
 urlPath: string,
@@ -331,7 +330,7 @@ body: unknown,
             parsed = undefined;
         }
 
-        // Still rejected after authFetch's refresh and retry (spec §12.2): keycloak-connect
+        // Still rejected after authFetch's refresh and retry: keycloak-connect
         // answers 403 with a plain-text "Access denied"; treat 401 and 403 as signed out.
         if (res.status === 401 || res.status === 403) {
             return {

@@ -1,6 +1,6 @@
 /* =========================================================================
    compare-model.js: wording and choices of the Compare card and of the
-   Optimize self-check line (V2 spec §9, "F6").
+   Optimize self-check line.
 
    No DOM here, so it runs under plain Node for the unit tests
    (frontend/test/compare.test.js). analyze.js turns these plain objects into

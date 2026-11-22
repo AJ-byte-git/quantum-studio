@@ -1,8 +1,8 @@
 /* =========================================================================
    sidebar.css: all Quantum Studio sidebar styles.
-   Theme (spec §11): every colour comes from a VS Code token through the
+   Theme: every colour comes from a VS Code token through the
    aliases below. No colour literals anywhere in this file.
-   Layout (spec §8): no fixed pixel widths except glyph-sized elements.
+   Layout: no fixed pixel widths except glyph-sized elements.
    ========================================================================= */
 
 /* ── 11.1 Token aliases ─────────────────────────────────────────────────── */
@@ -29,23 +29,23 @@
     --success: var(--vscode-testing-iconPassed);
     --warning: var(--vscode-editorWarning-foreground);
     --error: var(--vscode-errorForeground);
-    /* V2 F3: Info diagnostics in the Monitor card (Warning and Error reuse the two above). */
+    /* Info diagnostics in the Monitor card (Warning and Error reuse the two above). */
     --info: var(--vscode-editorInfo-foreground);
     --badge-bg: var(--vscode-badge-background);
     --badge-fg: var(--vscode-badge-foreground);
     --chart-primary: var(--vscode-charts-blue);
     --chart-muted: color-mix(in srgb, var(--vscode-charts-foreground) 35%, transparent);
-    /* V2 F4: the sweep chart. Grid lines are fainter than --chart-muted; the marker (the slider's
+    /* The sweep chart. Grid lines are fainter than --chart-muted; the marker (the slider's
        current value) must stand out from the line. */
     --chart-grid: color-mix(in srgb, var(--vscode-charts-foreground) 18%, transparent);
     --chart-marker: var(--vscode-charts-orange);
-    /* Not in the §11.1 table: drop shadows (formerly hardcoded black tints). */
+    /* Not part of the theme token table: drop shadows (formerly hardcoded black tints). */
     --shadow: var(--vscode-widget-shadow, transparent);
-    /* V2 F2: Canvas gates produced by the cursor line. High Contrast themes have
+    /* Canvas gates produced by the cursor line. High Contrast themes have
        no find-match background but a find-match border, hence the outline. */
     --gate-highlight: var(--vscode-editor-findMatchHighlightBackground);
     --gate-highlight-border: var(--vscode-editor-findMatchHighlightBorder, transparent);
-    /* V2 F1: the current step in Canvas Step mode. The debugger's current-statement
+    /* The current step in Canvas Step mode. The debugger's current-statement
        colour, which the editor decoration of the step's line uses too. */
     --step-highlight: var(--vscode-editor-stackFrameHighlightBackground, var(--gate-highlight));
     --step-highlight-border: var(--vscode-contrastActiveBorder, transparent);
@@ -76,7 +76,7 @@ button { font-family: inherit; }
     0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; }
 }
 
-/* ── Tab bar (spec §2.2, handoff §7.2) ──────────────────────────────────── */
+/* ── Tab bar ──────────────────────────────────── */
 .tabs {
     display: flex;
     flex-shrink: 0;
@@ -147,7 +147,7 @@ button { font-family: inherit; }
     font-weight: 700;
 }
 
-/* Collapsible Analyze cards (V2 spec §12 X-1, V2-T): the title is a full-width button */
+/* Collapsible Analyze cards: the title is a full-width button */
 .analyze-card-header { margin: 0 0 12px 0; }
 .analyze-card.is-collapsed .analyze-card-header { margin-bottom: 0; }
 .card-toggle {
@@ -203,7 +203,7 @@ button { font-family: inherit; }
     cursor: pointer;
     border: 1px solid transparent;
 }
-/* High Contrast leaves button.background unset: --button-border keeps the outline visible (spec §11.1). */
+/* High Contrast leaves button.background unset: --button-border keeps the outline visible. */
 .btn-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--button-border); }
 .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 .btn-secondary { background: transparent; color: var(--fg); border-color: var(--border); }
@@ -349,7 +349,7 @@ button { font-family: inherit; }
 }
 .back-btn { margin-bottom: 16px; cursor: pointer; color: var(--accent); font-weight: 700; font-size: 0.95em; }
 
-/* Settings (spec §2.4): full-height, stacks above #auth-lock. */
+/* Settings: full-height, stacks above #auth-lock. */
 .settings-panel {
     position: fixed;
     inset: 0;
@@ -514,7 +514,7 @@ button { font-family: inherit; }
 .feedback { margin-top: 8px; padding: 8px; border-radius: 4px; font-size: 0.85em; word-wrap: break-word; }
 .feedback.pass { border-left: 3px solid var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
 .feedback.fail { border-left: 3px solid var(--error); background: color-mix(in srgb, var(--error) 8%, transparent); }
-/* V2-T: an attempt checked here but not saved to the account */
+/* An attempt checked here but not saved to the account */
 .feedback-note { margin-top: 6px; color: var(--warning); }
 
 .attempt-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; padding: 6px 8px; background: var(--hover-bg); border-radius: 4px; }
@@ -620,7 +620,7 @@ button { font-family: inherit; }
 .copy-btn:hover { opacity: 1; }
 .copy-btn.copied { background: var(--success) !important; color: var(--bg) !important; border-color: var(--success) !important; opacity: 1 !important; }
 
-/* ── Monitor (spec §3) ──────────────────────────────────────────────────── */
+/* ── Monitor ──────────────────────────────────────────────────── */
 .file-header { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 12px; }
 .file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .file-header .badge { flex-shrink: 0; }
@@ -650,7 +650,7 @@ button { font-family: inherit; }
 .diagnostic-list { list-style: none; margin: 0; padding: 0; }
 .diagnostic { display: flex; align-items: flex-start; gap: 6px; font-size: 0.85em; padding: 3px 0; word-wrap: break-word; }
 .diagnostic .codicon { color: var(--warning); font-size: 14px; flex-shrink: 0; margin-top: 1px; }
-/* V2 F3: one icon colour per severity; an entry with a line is a button that reveals it. */
+/* One icon colour per severity; an entry with a line is a button that reveals it. */
 .diagnostic.is-error .codicon { color: var(--error); }
 .diagnostic.is-warning .codicon { color: var(--warning); }
 .diagnostic.is-info .codicon { color: var(--info); }
@@ -682,8 +682,8 @@ button { font-family: inherit; }
     word-break: break-all;
 }
 
-/* ── Canvas (spec §4) ───────────────────────────────────────────────────── */
-/* Wide circuits scroll horizontally inside the drawing only (spec §8). */
+/* ── Canvas ───────────────────────────────────────────────────── */
+/* Wide circuits scroll horizontally inside the drawing only. */
 .drawing {
     background: var(--code-bg);
     color: var(--code-fg);
@@ -704,7 +704,7 @@ button { font-family: inherit; }
     min-width: 100%;
 }
 .drawing pre.is-placeholder { font-family: inherit; color: var(--desc); white-space: normal; width: auto; }
-/* Gate ↔ line mapping (V2 spec §5): spans built from the runner's drawingMap. */
+/* Gate ↔ line mapping: spans built from the runner's drawingMap. */
 .drawing pre .gate-span.is-linked { cursor: pointer; }
 .drawing pre .gate-span.is-hover { background: var(--hover-bg); }
 .drawing pre .gate-span.is-hl {
@@ -719,7 +719,7 @@ button { font-family: inherit; }
 #canvas-stale { margin-bottom: 10px; }
 .status-live .codicon { color: var(--success); }
 
-/* ── Canvas Step mode: the State Inspector (V2 spec §4, "F1") ───────────── */
+/* ── Canvas Step mode: the State Inspector ───────────── */
 .segmented {
     display: inline-flex;
     border: 1px solid var(--border);
@@ -828,7 +828,7 @@ button { font-family: inherit; }
 .bloch-purity { font-size: 0.75em; color: var(--warning); text-align: center; min-height: 1.4em; margin-top: 2px; }
 .bloch-purity.is-empty { visibility: hidden; }
 
-/* ── Analyze (spec §5) ──────────────────────────────────────────────────── */
+/* ── Analyze ──────────────────────────────────────────────────── */
 .analyze-selector { margin-bottom: 12px; }
 .analyze-hint { font-size: 0.85em; color: var(--desc); margin-bottom: 12px; line-height: 1.4; }
 
@@ -898,7 +898,7 @@ button { font-family: inherit; }
 .opt-values { font-weight: 700; color: var(--emphasis); }
 .opt-delta { color: var(--desc); }
 
-/* ── V2 F4: parameter strip, Observable card, sweep chart ──────────────── */
+/* ── Parameter strip, Observable card, sweep chart ───────────────────────── */
 .analyze-params { margin-bottom: 12px; }
 .param-slot { margin-bottom: 10px; }
 
@@ -947,7 +947,7 @@ button { font-family: inherit; }
 .sweep-readout { font-size: 0.8em; min-height: 1.4em; margin-top: 4px; font-variant-numeric: tabular-nums; font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
 .sweep-summary { margin-top: 4px; }
 
-/* ── V2 F6: Compare card and the Optimize self-check line ───────────────── */
+/* ── Compare card and the Optimize self-check line ──────────────────────── */
 .compare-result,
 .selfcheck-line { display: flex; align-items: flex-start; gap: 6px; line-height: 1.4; min-width: 0; }
 .compare-result { font-size: 0.95em; font-weight: 600; margin-top: 2px; }
@@ -964,8 +964,8 @@ button { font-family: inherit; }
 .cmp-none { margin-top: 0; }
 .compare-extra { margin-top: 4px; }
 
-/* ── Analyze: the Target switch and device results (V2 spec §8, "F5") ──────
-   Theme tokens only (spec §11). The map's colours: used = --chart-primary, nearby = --chart-muted,
+/* ── Analyze: the Target switch and device results ──────
+   Theme tokens only. The map's colours: used = --chart-primary, nearby = --chart-muted,
    links = --chart-grid, an unusable link = --error, dashed (so it is not told by colour alone). */
 .analyze-target { margin-bottom: 12px; }
 /* The label sits above the select: "fake_brisbane · 127 qubits" needs the whole width of a 220 px sidebar. */
@@ -1008,7 +1008,7 @@ button { font-family: inherit; }
 .dmap-swatch.is-unusable { width: 14px; height: 0; border-radius: 0; border: 0; border-top: 2px dashed var(--error); background: transparent; }
 .dmap-toggle { margin-top: 4px; font-size: 0.85em; }
 
-/* ── Chat Agent mode (V2 spec §10, "F7") ─────────────────────────────────── */
+/* ── Chat Agent mode ─────────────────────────────────── */
 .chat-mode { margin-bottom: 8px; }
 .chat-textarea.is-agent { min-height: 72px; }
 .agent-hint {
@@ -1069,12 +1069,12 @@ button { font-family: inherit; }
 .agent-actions:empty { display: none; }
 .agent-actions button { flex: 1 1 auto; min-width: 0; }
 
-/* Settings → AI API Keys: the model dropdown (V2-F7) */
+/* Settings → AI API Keys: the model dropdown */
 .key-model-status { font-size: 0.8em; margin-bottom: 7px; color: var(--desc); overflow-wrap: anywhere; }
 .key-model-status.is-ok { color: var(--success); }
 .key-model-status.is-warn { color: var(--warning); }
 .key-model-status.is-error { color: var(--error); }
-/* V2-T: why the key list could not be loaded, or a key could not be removed */
+/* Why the key list could not be loaded, or a key could not be removed */
 .key-list-error { color: var(--error); font-size: 0.85em; padding: 6px 0; overflow-wrap: anywhere; }
 .key-model-row { margin-bottom: 7px; }
 .key-model-label { display: block; font-size: 0.75em; color: var(--desc); margin-bottom: 3px; }

@@ -1,5 +1,5 @@
 /**
- * What the extension keeps for the Analyze Target switch (V2 spec §8, "F5"): the chosen target, per
+ * What the extension keeps for the Analyze Target switch: the chosen target, per
  * workspace, in `workspaceState`, so it survives VS Code restarts. The webview owns the logic (it
  * drops a device the backend no longer lists); this class only stores what it is sent, after checking
  * it, and hands it back when the webview (re)loads. A device name is the backend's own identifier, so

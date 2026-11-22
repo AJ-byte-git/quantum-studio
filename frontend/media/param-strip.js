@@ -1,5 +1,5 @@
 /* =========================================================================
-   param-strip.js: the parameter strip (V2 spec §7, "F4"; decision F4-1).
+   param-strip.js: the parameter strip.
 
    ONE component, mounted twice: at the top of Analyze and above the scrubber
    in Canvas Step mode (inspector.js). Both read and write the ONE store
@@ -41,7 +41,7 @@
     const params = new M.ParamStore();
     window.paramStore = params;
 
-    // ── Persistence (D3) ───────────────────────────────────────────────────
+    // ── Persistence ───────────────────────────────────────────────────
     params.onPersist((uri, data) => vscode.postMessage({ type: 'parametersSave', uri, data }));
 
     window.addEventListener('message', event => {
@@ -75,12 +75,12 @@
             names: entries.map(e => e.name),
             values: params.values(uri, circuit),
             key: params.valuesKey(uri, circuit),
-            // The code has an error and Canvas shows the last valid state (V2 spec §7: no requests, disabled).
+            // The code has an error and Canvas shows the last valid state (no requests; the strip is disabled).
             disabled: !!entry && entry.status === 'stale',
         };
     };
 
-    // A fresh extraction (a new `lastValidAt`) prunes parameters that are gone (D3).
+    // A fresh extraction (a new `lastValidAt`) prunes parameters that are gone.
     // (Detected by the identity of the entry's `circuits` array: each extraction result brings a new one,
     // while a stale or cancelled state keeps the old one.)
     const seen = {};
@@ -94,7 +94,7 @@
         renderAll();
     }
 
-    // ── Visibility (V2-F4: auto-updates only for the view that is showing) ──
+    // ── Visibility (auto-updates only for the view that is showing) ─────────
     /** True while `view` ('canvas' | 'analyze') is the open tab and the sidebar itself is not hidden. */
     params.isVisible = function (view) {
         if (document.visibilityState === 'hidden') return false;

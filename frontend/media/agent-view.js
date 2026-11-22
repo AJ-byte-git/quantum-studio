@@ -1,6 +1,5 @@
 /* =========================================================================
-   agent-view.js: the Chat tab's `Ask | Agent` toggle and the agent run card
-   (V2 spec §10, "F7").
+   agent-view.js: the Chat tab's `Ask | Agent` toggle and the agent run card.
 
    - The toggle is a radiogroup (arrow keys switch, like Canvas Live | Step).
      Ask is the existing chat, unchanged; Agent sends the input as a goal

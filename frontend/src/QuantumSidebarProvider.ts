@@ -28,21 +28,21 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private _view?: vscode.WebviewView;
   private _debounceTimer?: NodeJS.Timeout;
 
-  /** Backend client for /api/circuit/* (spec §12). */
+  /** Backend client for /api/circuit/*. */
   private readonly _extractor = new CircuitExtractorService();
-  /** Live extract pipeline for Monitor + Canvas (spec §4). */
+  /** Live extract pipeline for Monitor + Canvas. */
   private readonly _live: LiveCircuitController;
-  /** Gate ↔ source-line mapping: cursor highlight, click-to-line, gutter hints (V2 spec §5). */
+  /** Gate ↔ source-line mapping: cursor highlight, click-to-line, gutter hints. */
   private readonly _lines: LineMappingController;
-  /** Quantum lint squiggles + Problems entries (V2 spec §6). */
+  /** Quantum lint squiggles + Problems entries. */
   private readonly _diagnostics: DiagnosticsController;
-  /** Canvas Step mode: /inspect requests, staleness, current-step decoration (V2 spec §4). */
+  /** Canvas Step mode: /inspect requests, staleness, current-step decoration. */
   private readonly _inspector: InspectorController;
-  /** Parameter strip values and ranges, kept per file + circuit + parameter in `workspaceState` (V2 spec §7). */
+  /** Parameter strip values and ranges, kept per file + circuit + parameter in `workspaceState`. */
   private readonly _parameters: ParameterStorage;
-  /** The Analyze Target switch's choice, kept per workspace in `workspaceState` (V2 spec §8). */
+  /** The Analyze Target switch's choice, kept per workspace in `workspaceState`. */
   private readonly _target: TargetStorage;
-  /** Which Analyze cards are expanded (V2 spec §12 X-1), per workspace. */
+  /** Which Analyze cards are expanded, per workspace. */
   private readonly _cards: CardStateStorage;
   /** In-flight Analyze requests, keyed by the webview's requestId. */
   private readonly _analyzeRequests = new Map<string, AbortController>();
@@ -52,9 +52,9 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   private _pendingShowSettings = false;
   /** prefillChat() arrived while the webview was hidden/unloaded; deliver once it is ready. */
   private _pendingChatPrefill: string | undefined;
-  /** Agent / model-list client (V2-F7). */
+  /** Agent / model-list client. */
   private readonly _agentApi = new AgentService();
-  /** Chat Agent mode: runs, polling, the proposal diff and Accept / Reject (V2 spec §10). */
+  /** Chat Agent mode: runs, polling, the proposal diff and Accept / Reject. */
   private readonly _agent: AgentController;
   /** The last editor that is not the agent's diff (a focused diff editor must not become "the active file"). */
   private _lastRealEditor: vscode.TextEditor | undefined;
@@ -197,7 +197,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
             });
 
             // Persist to backend then do a full authoritative refresh.
-            // A failure is reported (V2-T): the lesson stays completed here, but not in the account.
+            // A failure is reported: the lesson stays completed here, but not in the account.
             ProgressService.getInstance()
               .recordLessonComplete(domain.domain_id, data.id)
               .then(() => this._refreshBackendData(), (err) => {
@@ -227,7 +227,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
               feedback: result.feedback
             });
             // Persist attempt to backend (non-blocking), include editor code as context
-            // A failure shows under the exercise's feedback (V2-T).
+            // A failure shows under the exercise's feedback.
             PracticeService.getInstance()
               .recordAttempt(data.id, domain.domain_id, result.success, text)
               .catch((err) => {
@@ -271,7 +271,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'apiKeyModels': {
-          // Settings add-key form (V2-F7): which models does the pasted key offer? Validates the key too.
+          // Settings add-key form: which models does the pasted key offer? Validates the key too.
           this._checkKeyModels(data).catch((err) => {
             this.logger.log('apiKeyModels failed', err);
             this._view?.webview.postMessage({ type: 'apiKeyModelsResult', requestId: Number(data?.requestId), ok: false, error: errorText(err) });
@@ -311,7 +311,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'deleteApiKey': {
-          // Shown inline in the Settings key list (V2-T): the backend's error text and code.
+          // Shown inline in the Settings key list: the backend's error text and code.
           try {
             await ApiKeyService.getInstance().deleteKey(data.id);
             this._view?.webview.postMessage({ type: 'apiKeyDeleteResult', id: data.id, ok: true });
@@ -368,7 +368,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'circuitSelected': {
-          // Canvas's selected circuit (V2 spec §5): drives the gutter hints.
+          // Canvas's selected circuit: drives the gutter hints.
           this._lines.onCircuitSelected(String(data.uri ?? ''), typeof data.name === 'string' ? data.name : null);
           if (typeof data.name === 'string' && data.name) this._selectedCircuits.set(String(data.uri ?? ''), data.name);
           else this._selectedCircuits.delete(String(data.uri ?? ''));
@@ -380,17 +380,17 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'parametersSave': {
-          // The strip's values for one file (null clears it): remembered across VS Code restarts (D3).
+          // The strip's values for one file (null clears it): remembered across VS Code restarts.
           this._parameters.save(data.uri, data.data).catch(err => this.logger.report('Saving the parameter values', err));
           break;
         }
         case 'targetSave': {
-          // The Analyze Target switch (V2 spec §8): remembered across VS Code restarts, per workspace.
+          // The Analyze Target switch: remembered across VS Code restarts, per workspace.
           this._target.save(data.target).catch(err => this.logger.report('Saving the Target choice', err));
           break;
         }
         case 'analyzeCardsSave': {
-          // X-1: a card was expanded or collapsed; remembered across VS Code restarts, per workspace.
+          // A card was expanded or collapsed; remembered across VS Code restarts, per workspace.
           this._cards.save(data.cards).catch(err => this.logger.report('Saving the Analyze card layout', err));
           break;
         }
@@ -403,7 +403,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'analyzeRun': {
-          // An unexpected failure still ends the card's "Running…" state with the reason (V2-T).
+          // An unexpected failure still ends the card's "Running…" state with the reason.
           this._runAnalyze(data).catch((err) => {
             this.logger.log('analyzeRun failed', err);
             const { message, code } = describeError(err);
@@ -417,7 +417,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
           break;
         }
         case 'inspectRun': {
-          // Canvas Step mode (V2 spec §4): one /inspect request for the selected circuit.
+          // Canvas Step mode: one /inspect request for the selected circuit.
           this._inspector.run(data).catch((err) => {
             this.logger.log('inspectRun failed', err);
             const { message, code } = describeError(err);
@@ -449,7 +449,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
       } else {
         // A hidden webview view is unloaded with its Step state: drop the step mark.
         this._inspector.onWebviewReset();
-        // Agent runs are polled only while the view is visible (F7-3); the run goes on in the backend.
+        // Agent runs are polled only while the view is visible; the run goes on in the backend.
         this._agent.setVisible(false);
       }
     });
@@ -462,7 +462,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   // Live circuit pipeline (Monitor + Canvas) and Analyze requests
   // ═══════════════════════════════════════════════════════════════════════════
 
-  /** Python file + quantum domain detected + signed in (handoff §6.3). */
+  /** Python file + quantum domain detected + signed in. */
   private _isLiveEligible(doc: vscode.TextDocument): boolean {
     return doc.uri.scheme !== AGENT_SCHEME
       && doc.languageId === 'python'
@@ -502,7 +502,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Opens the Settings panel (title-bar gear, spec §2.4). */
+  /** Opens the Settings panel (title-bar gear). */
   public showSettings(): void {
     if (this._view?.visible) {
       this._view.webview.postMessage({ type: 'showSettings' });
@@ -524,7 +524,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Opens Chat with `text` typed into the input (V2-F3 quick fix). Nothing is
+   * Opens Chat with `text` typed into the input (the quick fix on a diagnostic). Nothing is
    * sent: the user reviews the text and presses Send.
    */
   public prefillChat(text: string): void {
@@ -574,7 +574,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     this._view.webview.postMessage(payload);
   }
 
-  /** Handles `analyzeRun` (handoff §6.4): runs on the active editor's current text. */
+  /** Handles `analyzeRun`: runs on the active editor's current text. */
   private async _runAnalyze(data: any): Promise<void> {
     const requestId = String(data?.requestId ?? '');
     const op = data?.op as AnalyzeOp;
@@ -595,11 +595,11 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     this._analyzeRequests.set(requestId, controller);
     try {
       const params = (data.params && typeof data.params === 'object') ? { ...data.params } : {};
-      // The strip's values (V2 spec §7): every analysis op takes them; only finite numbers go to the backend.
+      // The strip's values: every analysis op takes them; only finite numbers go to the backend.
       const parameterValues = sanitizeParameterValues(params.parameterValues);
       delete params.parameterValues;
       if (parameterValues) params.parameterValues = parameterValues;
-      // The Target (V2 spec §8): only a well-formed device goes to the backend; the ideal one is the default.
+      // The Target: only a well-formed device goes to the backend; the ideal one is the default.
       const target = sanitizeTarget(params.target);
       delete params.target;
       if (target.type === 'device') params.target = target;
@@ -618,7 +618,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Handles `devicesFetch` (V2 spec §8): the curated fake IBM devices for the Target switch. */
+  /** Handles `devicesFetch`: the curated fake IBM devices for the Target switch. */
   private async _fetchDevices(): Promise<void> {
     const res = await this._extractor.devices();
     if (res.cancelled) return;
@@ -681,7 +681,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         : Promise.resolve([] as string[]),
     ]);
 
-    // V2-T (T2): nothing fails silently. The key list's failure is shown in Settings (`apiKeysError`); the Learn
+    // Nothing fails silently. The key list's failure is shown in Settings (`apiKeysError`); the Learn
     // data falls back to local progress, and its failures go to the "Quantum Studio Errors" output channel.
     const loads = { practiceAttempts: attempts, struggleMetrics: struggle, dailyChallenge: challenge, streak, lessonProgress };
     for (const [name, r] of Object.entries(loads)) {
@@ -704,7 +704,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * V2-F7: for each saved key, is its stored model still offered by Google? Posts `apiKeyModelStatus`
+   * For each saved key, is its stored model still offered by Google? Posts `apiKeyModelStatus`
    * (the webview shows a warning with a replacement dropdown). Cached here for 10 minutes; the backend
    * caches models.list for an hour.
    */
@@ -973,7 +973,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
     const mediaJs = (name: string) => webview.asWebviewUri(
       vscode.Uri.joinPath(this._extensionUri, 'frontend', 'media', name)
     );
-    // Canvas Step mode (V2 spec §4): Three.js (pinned in package.json, bundled from
+    // Canvas Step mode: Three.js (pinned in package.json, bundled from
     // node_modules, no CDN) and the 3D Bloch view are import()ed by inspector.js on the
     // first entry to Step mode. three.module.js imports ./three.core.js next to it.
     const threeUri = webview.asWebviewUri(
@@ -1014,7 +1014,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
         <button id="complete-btn" class="complete-btn" style="display:none">Mark as Completed</button>
     </div>
 
-    <!-- Settings panel (spec §2.4): opened from the title-bar gear, wraps the former Settings tab. -->
+    <!-- Settings panel: opened from the title-bar gear, wraps the former Settings tab. -->
     <div id="settings-panel" class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
         <div class="panel-header">
             <button type="button" class="link-btn" id="settings-back"><i class="codicon codicon-arrow-left" aria-hidden="true"></i> Back</button>
@@ -1078,7 +1078,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                     <div class="provider-badge">💎 Google Gemini</div>
                     <input id="key-label" class="input" placeholder="Label (e.g. My GPT Key — optional)">
                     <input id="key-secret" class="input" placeholder="Paste API key" type="password" autocomplete="off" aria-describedby="key-model-status">
-                    <!-- V2-F7: the model list comes from the key itself (api-keys.js); no free-text model field -->
+                    <!-- The model list comes from the key itself (api-keys.js); no free-text model field -->
                     <div id="key-model-status" class="key-model-status" role="status" aria-live="polite" hidden></div>
                     <div id="key-model-row" class="key-model-row" hidden>
                         <label for="key-model-select" class="key-model-label">Model</label>
@@ -1103,7 +1103,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div class="dev-info">
                     👤 <b>Anirudha Bhagwat</b><br>
                     📧 <span class="dev-email">support@quantumstudio.dev</span><br>
-                    <div class="dev-footer">Quantum Studio v1.0 • Built with ❤️</div>
+                    <div class="dev-footer">Quantum Studio • Built with ❤️</div>
                 </div>
             </div>
         </div>
@@ -1170,7 +1170,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div>Open a .py file with Qiskit code to see your circuit here</div>
             </div>
             <div id="canvas-main" hidden>
-                <!-- V2 F1: Live | Step (inspector.js) -->
+                <!-- Live | Step (inspector.js) -->
                 <div id="canvas-mode" class="segmented" role="radiogroup" aria-label="Canvas mode">
                     <button type="button" id="canvas-mode-live" class="segment is-on" role="radio" aria-checked="true" data-mode="live">
                         <i class="codicon codicon-pulse" aria-hidden="true"></i><span>Live</span>
@@ -1193,7 +1193,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                 <div id="canvas-drawing-wrap" class="drawing" hidden>
                     <pre id="canvas-drawing"></pre>
                 </div>
-                <!-- V2 F4: the parameter strip, mounted by param-strip.js (hidden when the circuit has no parameters) -->
+                <!-- The parameter strip, mounted by param-strip.js (hidden when the circuit has no parameters) -->
                 <div id="inspector-params" class="param-slot" hidden></div>
                 <div id="inspector-scrubber" class="scrubber" role="group" aria-label="Step through the circuit" hidden>
                     <button type="button" id="inspector-prev" class="btn-secondary icon-btn" aria-label="Previous step" title="Previous step (←)">
@@ -1210,7 +1210,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                     <i class="codicon codicon-warning" aria-hidden="true"></i><span>Showing last valid state</span>
                 </div>
                 <div id="inspector-status" class="status-line" role="status" aria-live="polite" hidden></div>
-                <!-- V2 F5: Step mode is always ideal; shown while a device is the Analyze target (inspector.js) -->
+                <!-- Step mode is always ideal; shown while a device is the Analyze target (inspector.js) -->
                 <div id="inspector-target-note" class="analyze-caption" hidden>Ideal simulation; the target applies to Simulation, Noise and Optimize</div>
                 <div id="inspector-paused" class="banner-warning inspector-paused" role="status" hidden>
                     <i class="codicon codicon-warning" aria-hidden="true"></i>
@@ -1226,12 +1226,12 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
                         <i class="codicon codicon-refresh" aria-hidden="true"></i><span>Refresh</span>
                     </button>
                 </div>
-                <!-- V2 F1: Step mode state panel (amplitudes, Bloch spheres); built by inspector.js -->
+                <!-- Step mode state panel (amplitudes, Bloch spheres); built by inspector.js -->
                 <div id="inspector-panel" class="card inspector-panel" hidden></div>
             </div>
         </div>
 
-        <!-- Analyze (spec §5). Session C fills #analyze-content; circuit-views.js toggles it with the empty state. -->
+        <!-- Analyze. analyze.js fills #analyze-content; circuit-views.js toggles it with the empty state. -->
         <div id="analyze-view" class="view" role="tabpanel" aria-labelledby="tab-analyze">
             <div id="analyze-empty" class="empty-state">
                 <i class="codicon codicon-graph" aria-hidden="true"></i>
@@ -1242,7 +1242,7 @@ export class QuantumSidebarProvider implements vscode.WebviewViewProvider {
 
         <div id="chat-view" class="view" role="tabpanel" aria-labelledby="tab-chat">
             <div class="chat-header">
-                <!-- V2-F7: Ask is the single-turn chat; Agent edits the active file and verifies (agent-view.js) -->
+                <!-- Ask is the single-turn chat; Agent edits the active file and verifies (agent-view.js) -->
                 <div id="chat-mode" class="segmented chat-mode" role="radiogroup" aria-label="Chat mode">
                     <button type="button" id="chat-mode-ask" class="segment is-on" role="radio" aria-checked="true" data-mode="ask" title="Ask a question about Qiskit or your code">
                         <i class="codicon codicon-comment" aria-hidden="true"></i><span>Ask</span>
@@ -1683,7 +1683,7 @@ function showDetail(msg) {
   }
 }
 
-        // V2-T: the attempt was checked here but not saved to the account; shown under its feedback (text only).
+        // The attempt was checked here but not saved to the account; shown under its feedback (text only).
         function handleExerciseSaveFailed(msg) {
             const fb = document.getElementById('fb-' + msg.exerciseId);
             if (!fb) return;
@@ -1706,7 +1706,7 @@ function showDetail(msg) {
             const text = input.value.trim();
             if (!text) return;
 
-            // Agent mode (V2-F7): the text is a goal for the active file (agent-view.js).
+            // Agent mode: the text is a goal for the active file (agent-view.js).
             if (window.agentView && window.agentView.isAgentMode()) {
                 if (window.agentView.submit(text)) {
                     input.value = '';
@@ -1734,7 +1734,7 @@ function showDetail(msg) {
             vscode.postMessage({ type: 'chatMessage', text, isSocratic, apiKeyId });
         }
 
-        // Quick fix "Ask Quantum Studio Chat about this" (V2-F3): show Chat and type the
+        // Quick fix "Ask Quantum Studio Chat about this": show Chat and type the
         // question into the input. Set through .value (never innerHTML) and never sent.
         function handleChatPrefill(msg) {
             if (typeof msg.text !== 'string') return;

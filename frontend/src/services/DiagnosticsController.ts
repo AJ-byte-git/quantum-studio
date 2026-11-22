@@ -4,7 +4,7 @@ import { LiveCircuitController } from './LiveCircuitController';
 
 /** `source` of every diagnostic we publish; the quick fix recognises ours by it. */
 export const DIAGNOSTICS_SOURCE = 'Quantum Studio';
-/** Rule code of a runtime error in the user's code (D1) when the runner gave it no rule id of its own. */
+/** Rule code of a runtime error in the user's code when the runner gave it no rule id of its own. */
 export const RUNTIME_ERROR_RULE = 'runtime-error';
 /** Command run by the "Ask Quantum Studio Chat about this" quick fix. */
 export const ASK_CHAT_COMMAND = 'quantum-studio.askChat';
@@ -33,7 +33,7 @@ export function readDiagnosticsSettings(): DiagnosticsSettings {
 }
 
 /**
- * Quantum diagnostics in the editor (V2 spec §6, "F3"):
+ * Quantum diagnostics in the editor:
  *
  * - Squiggles and Problems entries (source "Quantum Studio", code = rule id)
  *   for every circuit of a file, from the runner's `diagnostics`.
@@ -247,7 +247,7 @@ export function buildChatQuestion(doc: vscode.TextDocument, line0: number, rule:
 }
 
 /**
- * Quick fix on our diagnostics (D7): "Ask Quantum Studio Chat about this".
+ * Quick fix on our diagnostics : "Ask Quantum Studio Chat about this".
  * It only runs `ASK_CHAT_COMMAND`, which opens Chat with the question typed in.
  */
 export class DiagnosticsCodeActionProvider implements vscode.CodeActionProvider {

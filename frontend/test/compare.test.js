@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Compare card and the Optimize self-check line (V2-F6): the wording model (compare-model.js) and the
+ * Compare card and the Optimize self-check line: the wording model (compare-model.js) and the
  * cards running in the fake DOM with the real media/*.js scripts (circuit-views, params, analyze).
  */
 const assert = require('assert');
@@ -152,7 +152,7 @@ test('Compare is card 6: after Observable, with Check', () => {
     const env = load([circuit('a'), circuit('b')]);
     const ops = env.analyze.find(n => n.attrs && n.attrs['data-op']).map(n => n.attrs['data-op']);
     assert.deepStrictEqual(ops, ['simulate', 'statevector', 'noise', 'optimize', 'observable', 'equivalence']);
-    // V2-T X-1: the title sits in the header's toggle button (which also holds the result-ready dot).
+    // The title sits in the header's toggle button (which also holds the result-ready dot).
     assert.strictEqual(env.byClass(env.section('equivalence').find(n => n.tagName === 'H2')[0], 'card-title')[0].textContent, 'Compare');
     assert.strictEqual(env.byClass(env.section('equivalence'), 'analyze-run')[0].textContent, 'Check');
 });

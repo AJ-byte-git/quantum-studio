@@ -1,5 +1,5 @@
 /**
- * Which Analyze cards are expanded (V2 spec §12 X-1, V2-T), per workspace in `workspaceState`, so the choice
+ * Which Analyze cards are expanded, per workspace in `workspaceState`, so the choice
  * survives VS Code restarts. The webview owns the logic (media/card-collapse.js); this class only stores what it
  * is sent, after checking it, and hands it back when the webview (re)loads. Unknown ops and non-boolean values are
  * dropped; a missing op takes its default there (Simulation expanded, the others collapsed).

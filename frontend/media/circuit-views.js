@@ -1,21 +1,21 @@
 /* =========================================================================
-   circuit-views.js: Monitor (spec §3) and Canvas (spec §4) on one shared
-   circuit store, plus the shared circuit selection used by Analyze (§5).
+   circuit-views.js: Monitor and Canvas on one shared
+   circuit store, plus the shared circuit selection used by Analyze.
 
-   Hooks for analyze.js (Session C):
+   Hooks for analyze.js:
      window.circuitStore.getActiveFile()       → activeFile payload or null
      window.circuitStore.getEntry(uri?)        → per-file entry (default: active file)
      window.circuitStore.getSelectedName()     → selected circuit name or null
      window.circuitStore.getSelectedCircuit()  → CircuitMetadata or null
      window.circuitStore.hasCircuits()         → true once the active file has ≥1 extracted circuit
-     window.circuitStore.getCircuitNames()     → the active file's circuit names, in file order (Compare card, V2-F6)
+     window.circuitStore.getCircuitNames()     → the active file's circuit names, in file order (Compare card)
      window.circuitStore.select(name)          → change the shared selection
      window.circuitStore.mountSelector(el)     → render the shared selector into el (shown when >1 circuit)
      window.circuitStore.subscribe(fn)         → fn(state) after every render; returns unsubscribe
    DOM event (on document): 'circuitSelectionChanged', detail { uri, name, circuit, reason }
      reason: 'user' | 'auto' (re-extraction changed it) | 'file' (active file changed)
 
-   Hooks for inspector.js (Canvas Step mode, V2 spec §4, "F1"):
+   Hooks for inspector.js (Canvas Step mode):
      window.circuitStore.registerStepMode(hooks) → hooks = {
          stepping(uri)        Step mode is on: the Live status line is hidden, Refresh is the inspector's
          drawing(uri)         the inspected circuit to draw instead of the live one, or null (Live drawing)
@@ -25,14 +25,14 @@
      window.circuitStore.renderCanvas()        re-render Canvas (drawing, highlight, status)
      window.circuitStore.highlightStep()       re-apply only the highlight (a step change)
 
-   Line mapping (V2 spec §5, "F2"): the Canvas drawing is built from text
+   Line mapping: the Canvas drawing is built from text
    nodes plus <span>s taken from the circuit's `drawingMap`. The extension
    posts `cursorLine` (Canvas highlights the instructions from that line);
    a click on a mapped gate posts `revealLine`; selection changes post
    `circuitSelected` (the extension draws the gutter hints for it). A cursor
    on a line inside a control-flow block (`bodyLines`) highlights the block.
 
-   Diagnostics (V2 spec §6, "F3"): the Monitor card lists the selected
+   Diagnostics: the Monitor card lists the selected
    circuit's `diagnostics` from the runner; the extension posts
    `diagnosticsConfig` ({ enabled, disabledRules }) from the settings, and a
    click on an entry with a line posts `revealLine`.
@@ -45,8 +45,8 @@
     'use strict';
 
     const vscode = window.vscode;
-    const SLOW_AFTER_MS = 2000;   // spec §4 step 4
-    const COPIED_MS = 1500;       // spec §4 "Copy"
+    const SLOW_AFTER_MS = 2000;   // the Live pipeline says "Still running…" after this long
+    const COPIED_MS = 1500;       // how long the Copy button shows "Copied"
     const RUNNER_HINT = 'docker compose --profile qiskit up -d qiskit-runner';
 
     // ── Store ──────────────────────────────────────────────────────────────
@@ -55,7 +55,7 @@
         activeFile: null,
         files: {},
         selected: {},
-        /** Cursor line (1-based) per file URI, or null: what Canvas highlights (V2 F2). */
+        /** Cursor line (1-based) per file URI, or null: what Canvas highlights. */
         cursor: {},
         /** Settings mirrored from the extension (`diagnosticsConfig`). */
         diagnostics: { enabled: true, disabledRules: [] },
@@ -68,7 +68,7 @@
     let slowTimer = null;
     let tickTimer = null;
     let copiedTimer = null;
-    /** Canvas Step mode hooks from inspector.js (V2 F1), or null. */
+    /** Canvas Step mode hooks from inspector.js, or null. */
     let stepMode = null;
 
     function isStepping(uri) {
@@ -117,7 +117,7 @@
         }));
     }
 
-    /** Keep the selection if the name still exists, otherwise use the last circuit (spec §3). */
+    /** Keep the selection if the name still exists, otherwise use the last circuit. */
     function reconcileSelection(uri) {
         const e = state.files[uri];
         const names = e ? e.circuits.map(c => c.name) : [];
@@ -147,7 +147,7 @@
         if (wait <= 0) goSlow(); else slowTimer = setTimeout(goSlow, wait);
     }
 
-    // ── Messages from the extension (handoff §6.6) ─────────────────────────
+    // ── Messages from the extension ─────────────────────────
     window.addEventListener('message', event => {
         const msg = event.data;
         if (!msg || typeof msg.type !== 'string') return;
@@ -277,7 +277,7 @@
         return id;
     }
 
-    /** Spec §3 "Circuit Selector": "Choose circuit · N in this file" above the dropdown; hidden with ≤ 1 circuit. */
+    /** The circuit selector: "Choose circuit · N in this file" above the dropdown; hidden with ≤ 1 circuit. */
     function renderSelector(slot) {
         const uri = activeUri();
         const e = activeEntry();
@@ -324,7 +324,7 @@
         renderCanvasStatus(activeEntry());
     }
 
-    // ── Monitor (spec §3) ──────────────────────────────────────────────────
+    // ── Monitor ──────────────────────────────────────────────────
     function renderMonitor() {
         const uri = activeUri();
         const e = activeEntry();
@@ -364,7 +364,7 @@
         renderDiagnostics(uri, c);
     }
 
-    /** The runner's diagnostics for the selected circuit (V2 spec §6). Hidden when empty or switched off. */
+    /** The runner's diagnostics for the selected circuit. Hidden when empty or switched off. */
     function renderDiagnostics(uri, c) {
         const list = $('monitor-diagnostics-list');
         list.replaceChildren();
@@ -396,7 +396,7 @@
 
     /**
      * Tooltip of the "Showing last valid state" banner. RUNNER_BUSY is transient
-     * (V2 spec §2.5): the last valid state stays, and the next edit retries.
+     *: the last valid state stays, and the next edit retries.
      */
     function staleTitle(e) {
         return e.code === 'RUNNER_BUSY' ? 'Runner busy' : (e.error || '');
@@ -420,7 +420,7 @@
         hint.textContent = RUNNER_HINT;
     }
 
-    // ── Canvas (spec §4) ───────────────────────────────────────────────────
+    // ── Canvas ───────────────────────────────────────────────────
     function renderCanvas() {
         const uri = activeUri();
         const e = activeEntry();
@@ -432,7 +432,7 @@
         const snapshot = stepDrawing(uri);
         renderErrorBox('canvas', !has && !snapshot && e.status === 'error' ? e : null);
 
-        // Step mode draws the circuit that was inspected, not the latest extraction (V2 F1).
+        // Step mode draws the circuit that was inspected, not the latest extraction.
         const c = snapshot || (has ? (selectedCircuit(uri) || e.circuits[e.circuits.length - 1]) : null);
         const cfg = state.activeFile.config || {};
         const maxQ = typeof cfg.maxQubits === 'number' ? cfg.maxQubits : 25;
@@ -464,7 +464,7 @@
         renderCanvasStatus(e);
     }
 
-    /** Status line state machine (spec §4 "Status Line States"). Stale replaces the line. */
+    /** Status line state machine. Stale replaces the line. */
     function renderCanvasStatus(e) {
         const line = $('canvas-status');
         const stale = $('canvas-stale');
@@ -525,7 +525,7 @@
         return 'Still running… ' + secs + 's';
     }
 
-    // ── Canvas drawing with gate ↔ line mapping (V2 spec §5) ───────────────
+    // ── Canvas drawing with gate ↔ line mapping ───────────────
     /** What #canvas-drawing currently holds: { circuit, uri, spans: Map<index, HTMLElement[]>, lit: [] }. */
     let drawn = null;
 
@@ -631,7 +631,7 @@
 
     /**
      * Highlights every instruction whose line, a line of its call chain, or a
-     * line inside its body, is the cursor line. In Step mode (V2 F1) it marks
+     * line inside its body, is the cursor line. In Step mode it marks
      * the current step's instruction instead (.is-step), and the cursor is ignored.
      */
     function applyHighlight() {
@@ -709,7 +709,7 @@
         drawing.addEventListener('click', ev => {
             const span = spanAt(ev);
             if (!span || !drawn) return;
-            // Step mode (V2 F1, decision D1): jump to that gate's step.
+            // Step mode: jump to that gate's step.
             if (drawingIsStep()) {
                 stepMode.jump(drawn.uri, gatesOf(span));
                 return;
@@ -720,7 +720,7 @@
         });
     }
 
-    // ── Analyze shell: empty state vs Session C's content ──────────────────
+    // ── Analyze shell: empty state vs the Analyze cards ────────────────────
     function renderAnalyzeShell() {
         const uri = activeUri();
         show($('analyze-empty'), !uri);
@@ -751,7 +751,7 @@
 
         if (refreshBtn) refreshBtn.addEventListener('click', () => {
             const uri = activeUri();
-            // Step mode (V2 F1): re-extract, then re-inspect.
+            // Step mode: re-extract, then re-inspect.
             if (isStepping(uri)) stepMode.refresh(uri);
             else vscode.postMessage({ type: 'extractRefresh' });
         });

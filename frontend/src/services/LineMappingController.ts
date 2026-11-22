@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { CircuitMetadata, collectSourceLines } from './CircuitExtractorService';
 import { LiveCircuitController } from './LiveCircuitController';
 
-/** Debounce for cursor moves before Canvas highlights follow (V2 spec §5). */
+/** Debounce for cursor moves before Canvas highlights follow. */
 const CURSOR_DEBOUNCE_MS = 100;
 const LINE_HINTS_SETTING = 'quantumStudio.canvas.lineHints';
 
@@ -12,7 +12,7 @@ export type LineMappingMessage =
     | { type: 'cursorLine'; uri: string; line: number | null };
 
 /**
- * Gate ↔ source-line mapping on the extension side (V2 spec §5, "F2"):
+ * Gate ↔ source-line mapping on the extension side:
  *
  * - Editor → Canvas: posts the cursor line of the active Qiskit file
  *   (debounced) as `cursorLine`; Canvas highlights the instructions from it.
@@ -127,7 +127,7 @@ export class LineMappingController implements vscode.Disposable {
 
     /**
      * Lines a cursor can be on to highlight something: every `callLines`
-     * entry, and the lines inside control-flow blocks (`bodyLines`, V2-F3).
+     * entry, and the lines inside control-flow blocks (`bodyLines`).
      */
     private hintRanges(circuit: CircuitMetadata, doc: vscode.TextDocument): vscode.Range[] {
         const all = new Set<number>();
@@ -156,7 +156,7 @@ export class LineMappingController implements vscode.Disposable {
 
     /**
      * The circuit Canvas shows for `doc`, if its extraction is current: the
-     * selected one, or the last one (Canvas's default selection, spec §3).
+     * selected one, or the last one (Canvas's default selection).
      */
     private currentCircuit(doc: vscode.TextDocument): CircuitMetadata | undefined {
         if (!this.isCurrent(doc)) return undefined;

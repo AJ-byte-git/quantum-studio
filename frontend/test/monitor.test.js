@@ -1,5 +1,5 @@
 'use strict';
-/** The Monitor diagnostics card and the Canvas highlight of media/circuit-views.js (V2-F3). */
+/** The Monitor diagnostics card and the Canvas highlight of media/circuit-views.js. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -53,7 +53,7 @@ test('card lists the selected circuit\'s diagnostics with a severity icon each',
     assert.ok(li[0].textContent.includes('q0 is used after measurement'));
 });
 
-test('hidden when empty (and V1 text no longer computed on the client)', () => {
+test('hidden when empty (the client no longer computes the text itself)', () => {
     const env = load();
     result(env, [{ name: 'qc', num_qubits: 3, unusedQubits: [2], depth: 99, diagnostics: [] }]);
     assert.ok(!visible(env), 'unusedQubits/depth alone must not produce an entry any more');

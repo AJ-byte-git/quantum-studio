@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Canvas Step mode (V2-F1): the state machine and scrubber of media/inspector-model.js,
+ * Canvas Step mode: the state machine and scrubber of media/inspector-model.js,
  * and media/inspector.js + media/circuit-views.js together in the fake DOM.
  */
 const assert = require('assert');

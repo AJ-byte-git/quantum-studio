@@ -4,11 +4,11 @@ import * as path from 'path';
 import { AgentService, AgentRunView, AGENT_TERMINAL } from './AgentService';
 
 /**
- * Chat Agent mode (V2 spec §10, F7), extension side.
+ * Chat Agent mode, extension side.
  *
  * - Starts a run on the active Qiskit file (`POST /api/ai/agent`) with the text, its document version and
  *   (here) its SHA-256, then polls the run about once a second, but only while the Quantum Studio view is
- *   visible and the run is not finished (F7-3). Hidden → no polling; visible again → one poll right away.
+ *   visible and the run is not finished. Hidden → no polling; visible again → one poll right away.
  * - Shows the proposal in VS Code's diff editor: a read-only virtual document per side (scheme
  *   `quantum-studio-agent`), "what the agent started from" ↔ "the proposal". It opens by itself once when a
  *   run ends with a proposal.
